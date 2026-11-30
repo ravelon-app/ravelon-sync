@@ -88,7 +88,13 @@ export interface Device {
 export interface AccountBundle {
   user: User;
   entitlements: { canSync: boolean; maxDevices: number | null; features: string[] };
-  deployment: { kind: string; serverName: string; version: string };
+  deployment: {
+    kind: string;
+    serverName: string;
+    version: string;
+    /** Absent on older servers. */
+    announcement?: { message: string; tone: "info" | "warn" } | null;
+  };
   vaults: Vault[];
   mfaEnabled: boolean;
 }
@@ -212,6 +218,8 @@ export interface PlatformSettings {
   itemVersionsKept: number;
   maintenanceMode: boolean;
   maintenanceMessage: string;
+  announcementMessage: string;
+  announcementTone: "info" | "warn";
 }
 
 export interface SmtpSettings {
@@ -265,3 +273,19 @@ export interface ItemVersion {
   deviceId: string | null;
   reason: string;
 }
+
+export interface PublicLink {
+  id: string;
+  url: string;
+  publicId?: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface AgentHost {
+  id: string;
+  label: string;
+  online: boolean;
+}
+
+export type ActivityEntry = Pick<AuditEntry, "id" | "action" | "target" | "detail" | "ip" | "createdAt">;

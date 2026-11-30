@@ -77,6 +77,38 @@ export function emailVerificationEmail(
   };
 }
 
+export function emailChangeEmail(
+  context: TemplateContext & { confirmUrl: string; expiresAt: string; currentEmail: string },
+): OutgoingMail {
+  const heading = 'Confirm your new email address';
+  const body = [
+    `Someone asked to change the sign-in address of the account ${context.currentEmail} on ${context.serverName} to ${context.to}.`,
+    `Open the link to confirm. It expires on ${formatDate(context.expiresAt)}. Until then the account keeps its current address.`,
+    'If this was not you, ignore this message and nothing changes.',
+  ];
+  return {
+    to: context.to,
+    subject: `Confirm your new email for ${context.serverName}`,
+    text: plain(heading, body, 'Confirm new address', context.confirmUrl),
+    html: html(context.serverName, heading, body, 'Confirm new address', context.confirmUrl),
+  };
+}
+
+/** Sent to the previous address once a change went through, so a takeover is noticed. */
+export function emailChangedNotice(context: TemplateContext & { newEmail: string }): OutgoingMail {
+  const heading = 'Your sign-in address was changed';
+  const body = [
+    `The account that used ${context.to} on ${context.serverName} now signs in with ${context.newEmail}.`,
+    'If you did not make this change, contact the administrator of this server right away.',
+  ];
+  return {
+    to: context.to,
+    subject: `${context.serverName}: sign-in address changed`,
+    text: plain(heading, body),
+    html: html(context.serverName, heading, body),
+  };
+}
+
 export function testEmail(context: TemplateContext): OutgoingMail {
   const heading = 'SMTP is working';
   const body = [

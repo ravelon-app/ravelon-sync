@@ -435,4 +435,23 @@ CREATE TABLE agent_attention_limits (host_key TEXT PRIMARY KEY, times TEXT NOT N
 CREATE INDEX idx_agent_attention_limits_updated ON agent_attention_limits(updated_at);
 `,
   },
+  {
+    // A pending change of sign-in address. The account keeps its current
+    // address until the link sent to the new one is opened, so a typo or a
+    // hijacked session cannot move the account somewhere its owner cannot read.
+    name: '008_email_change_requests',
+    sql: `
+CREATE TABLE email_change_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  old_email TEXT NOT NULL,
+  new_email TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_email_change_requests_user ON email_change_requests(user_id);
+`,
+  },
 ];

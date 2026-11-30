@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Laptop, Monitor, Smartphone, Terminal } from "lucide-react";
+import { Bot, Laptop, Monitor, Smartphone, Terminal } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   Badge,
@@ -11,14 +12,14 @@ import {
   Panel,
   PanelHeader,
   PageHeader,
-} from "../components/ui";
+} from "@/components/kit";
 import { api } from "../lib/api";
 import { getSession } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatRelative } from "../lib/format";
 import { useAction, useAsync, useDocumentTitle } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
-import type { Device } from "../lib/types";
+import type { AgentHost, Device } from "../lib/types";
 
 function platformIcon(platform: string) {
   if (platform === "ios" || platform === "android") return Smartphone;
@@ -33,6 +34,12 @@ export function Devices() {
   useDocumentTitle(t("devices.title"), config?.serverName);
 
   const devices = useAsync((signal) => api.get<{ devices: Device[] }>("/v1/devices", { signal }), []);
+  // Computers registered for remote agent control. Optional: an older server
+  // or a failed request simply hides the section.
+  const hosts = useAsync(
+    (signal) => api.get<{ hosts: AgentHost[] }>("/v1/agents/hosts", { signal }).catch(() => ({ hosts: [] })),
+    [],
+  );
   const { run, pending, error } = useAction();
   const [revoking, setRevoking] = useState<Device | null>(null);
   const [revokingAll, setRevokingAll] = useState(false);
@@ -45,6 +52,7 @@ export function Devices() {
     const removed = await run(() => api.delete(`/v1/devices/${encodeURIComponent(device.id)}`));
     if (removed === undefined) return;
     setRevoking(null);
+    toast.success(t("devices.revoked", { name: device.name }));
     devices.reload();
   };
 
@@ -52,6 +60,7 @@ export function Devices() {
     const removed = await run(() => api.delete("/v1/devices"));
     if (removed === undefined) return;
     setRevokingAll(false);
+    toast.success(t("devices.revokedAll"));
     devices.reload();
   };
 
@@ -77,7 +86,7 @@ export function Devices() {
       ) : null}
 
       <Panel>
-        <PanelHeader title={t("devices.title")} />
+        <PanelHeader title={t("devices.sessionsTitle")} description={t("devices.sessionsBody")} />
         {devices.loading ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
@@ -116,6 +125,32 @@ export function Devices() {
           </ul>
         )}
       </Panel>
+
+      {(hosts.data?.hosts.length ?? 0) > 0 ? (
+        <Panel className="mt-6">
+          <PanelHeader title={t("devices.agentHostsTitle")} description={t("devices.agentHostsBody")} />
+          <ul className="divide-y divide-line-soft">
+            {hosts.data!.hosts.map((host) => (
+              <li key={host.id} className="flex items-center gap-4 px-5 py-3.5">
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-raised">
+                  <Bot className="size-4 text-fg3" />
+                </span>
+                <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                  {host.label}
+                </p>
+                {host.online ? (
+                  <Badge tone="ok">
+                    <span className="size-1.5 rounded-full bg-ok animate-pulse-dot" aria-hidden />
+                    {t("devices.online")}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">{t("devices.offline")}</Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
 
       <Dialog
         open={Boolean(revoking)}

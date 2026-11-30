@@ -1,7 +1,7 @@
-import { cx } from "./ui";
+import { cx } from "./kit";
 
 /**
- * The server's name, next to a mark.
+ * The server's name, next to the Ravelon mark.
  *
  * The name is whatever the operator set, so it is the changeable half; the
  * mark stays fixed and is what makes a Ravelon Sync deployment recognisable
@@ -10,7 +10,7 @@ import { cx } from "./ui";
 export function Wordmark({ name, compact, large }: { name: string; compact?: boolean; large?: boolean }) {
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <Mark className={large ? "h-8 w-8" : "h-6 w-6"} />
+      <LogoMark className={large ? "size-10" : "size-7"} />
       <span className="min-w-0">
         <span
           className={cx(
@@ -30,24 +30,31 @@ export function Wordmark({ name, compact, large }: { name: string; compact?: boo
   );
 }
 
-function Mark({ className }: { className?: string }) {
+/**
+ * The Ravelon shield, drawn from the official brand symbol (the same geometry
+ * as ravelon-website's `LogoMark` and `public/ravelon-symbol.svg`). The body
+ * uses the foreground token and the accent the teal token, so it follows the
+ * palette rather than hard-coding colours.
+ */
+export function LogoMark({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" className={cx("shrink-0", className)} aria-hidden focusable="false">
-      <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="7.25" fill="rgb(23 35 46)" />
-      <rect
-        x="0.75"
-        y="0.75"
-        width="30.5"
-        height="30.5"
-        rx="7.25"
-        fill="none"
-        stroke="rgb(38 52 66)"
-        strokeWidth="1.5"
+    <svg viewBox="50 44 340 340" className={cx("shrink-0", className)} aria-hidden focusable="false">
+      <path
+        className="fill-fg"
+        fillRule="evenodd"
+        d="M100 132 L160 104 L160 145 L206 118 L206 66 L220 58 L234 66 L234 118 L280 145 L280 104 L340 132 L340 302 L220 370 L100 302 Z M142 162 L220 125 L298 162 L298 282 L220 328 L142 282 Z"
       />
       <path
-        d="M10 22V10h6.4a3.8 3.8 0 0 1 1.2 7.4L21 22h-3.3l-3-4.2H12.8V22H10Zm2.8-6.6h3.4a1.6 1.6 0 0 0 0-3.2h-3.4v3.2Z"
-        fill="rgb(22 214 199)"
+        className="stroke-teal"
+        d="M168 183 L199 214 L168 245"
+        fill="none"
+        strokeWidth="24"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
       />
+      <rect className="fill-teal" x="222" y="225" width="56" height="20" />
+      <path className="fill-teal" d="M170 274 L210 252 L210 344 L170 320 Z" />
+      <path className="fill-fg" d="M232 252 L270 274 L270 320 L232 344 Z" />
     </svg>
   );
 }

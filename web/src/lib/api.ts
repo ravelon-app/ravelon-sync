@@ -295,6 +295,37 @@ export async function signOut(): Promise<void> {
   }
 }
 
+/**
+ * Downloads a file from an authenticated endpoint (CSV exports).
+ *
+ * A plain link cannot carry the bearer token, so the file is fetched like any
+ * other request and handed to the browser as a blob.
+ */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const fetchOnce = async () => {
+    const token = await validAccessToken();
+    return await fetch(path, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  };
+  let response = await fetchOnce();
+  if (response.status === 401 && session) {
+    const refreshed = await refreshSession().catch(() => null);
+    if (refreshed) response = await fetchOnce();
+  }
+  if (!response.ok) {
+    await unwrap(response);
+    return;
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Revoked on the next tick: some browsers start the download asynchronously.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export const api = {
   get: <T>(path: string, options?: RequestOptions) => request<T>(path, { ...options, method: "GET" }),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>

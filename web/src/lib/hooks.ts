@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { ApiError } from "./api";
 import { useI18n, type TranslationKey } from "./i18n";
@@ -148,4 +149,32 @@ export function useDocumentTitle(title: string, serverName?: string): void {
   useEffect(() => {
     document.title = serverName ? `${title} · ${serverName}` : title;
   }, [title, serverName]);
+}
+
+/**
+ * Opens a page's create dialog when it is reached with `?new=1`, which is how
+ * the command palette starts a task. The parameter is dropped afterwards so a
+ * reload or the back button does not open the dialog again.
+ */
+export function useCreateIntent(open: () => void): void {
+  const [params, setParams] = useSearchParams();
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    if (params.get("new") !== "1") return;
+    openRef.current();
+    const next = new URLSearchParams(params);
+    next.delete("new");
+    setParams(next, { replace: true });
+  }, [params, setParams]);
+}
+
+/** The value, once it has stopped changing for `delayMs`. For search fields. */
+export function useDebounced<T>(value: T, delayMs = 300): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return settled;
 }

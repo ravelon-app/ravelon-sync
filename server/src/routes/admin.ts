@@ -9,6 +9,7 @@ import { resolveSmtp, sendMail, verifySmtp } from '../email/mailer.js';
 import { accountInviteEmail, testEmail } from '../email/templates.js';
 import { assertOwnsNoTeams, deleteAccount } from '../lib/accounts.js';
 import { audit, pruneAuditLog } from '../lib/audit.js';
+import { toCsv } from '../lib/csv.js';
 import { hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 import { ApiError } from '../lib/errors.js';
 import type { AccountInviteRow, UserRow } from '../lib/rows.js';
@@ -79,18 +80,23 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
     };
   });
 
-  app.get('/v1/admin/users', async (request) => {
-    await requireAdmin(db, config, request);
-    const query = z
-      .object({
-        search: z.string().trim().max(200).optional(),
-        role: z.enum(['admin', 'user']).optional(),
-        status: z.enum(['active', 'disabled']).optional(),
-        limit: z.coerce.number().int().min(1).max(200).default(50),
-        offset: z.coerce.number().int().min(0).default(0),
-      })
-      .parse(request.query);
+  const USER_SORTS = {
+    newest: 'created_at DESC',
+    oldest: 'created_at ASC',
+    email: 'email ASC',
+    name: 'LOWER(COALESCE(display_name, email)) ASC',
+    activity: "COALESCE(last_seen_at, '') DESC, created_at DESC",
+  } as const;
+  const userFilterSchema = z.object({
+    search: z.string().trim().max(200).optional(),
+    role: z.enum(['admin', 'user']).optional(),
+    status: z.enum(['active', 'disabled']).optional(),
+    verification: z.enum(['verified', 'unverified']).optional(),
+    sort: z.enum(['newest', 'oldest', 'email', 'name', 'activity']).default('newest'),
+  });
 
+  /** The WHERE clause shared by the user list and its CSV export. */
+  function userFilter(query: z.infer<typeof userFilterSchema>): { where: string; params: unknown[] } {
     const filters: string[] = [];
     const params: unknown[] = [];
     if (query.search) {
@@ -106,10 +112,25 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
       filters.push('disabled = ?');
       params.push(query.status === 'disabled' ? 1 : 0);
     }
-    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    if (query.verification) {
+      filters.push('email_verified = ?');
+      params.push(query.verification === 'verified' ? 1 : 0);
+    }
+    return { where: filters.length ? `WHERE ${filters.join(' AND ')}` : '', params };
+  }
+
+  app.get('/v1/admin/users', async (request) => {
+    await requireAdmin(db, config, request);
+    const query = userFilterSchema
+      .extend({
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+        offset: z.coerce.number().int().min(0).default(0),
+      })
+      .parse(request.query);
+    const { where, params } = userFilter(query);
 
     const rows = await db
-      .prepare(`SELECT * FROM users ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+      .prepare(`SELECT * FROM users ${where} ORDER BY ${USER_SORTS[query.sort]} LIMIT ? OFFSET ?`)
       .all<UserRow>(...params, query.limit, query.offset);
     const total = await scalar(db, `SELECT COUNT(*) AS count FROM users ${where}`, params);
 
@@ -130,6 +151,48 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
         })),
       ),
     };
+  });
+
+  /** The filtered user list as CSV. Account metadata only, never vault data. */
+  app.get('/v1/admin/users/export.csv', async (request, reply) => {
+    const auth = await requireAdmin(db, config, request);
+    const query = userFilterSchema.parse(request.query);
+    const { where, params } = userFilter(query);
+    const rows = await db
+      .prepare(`SELECT * FROM users ${where} ORDER BY ${USER_SORTS[query.sort]} LIMIT 10000`)
+      .all<UserRow>(...params);
+    const csv = toCsv(
+      [
+        'id',
+        'email',
+        'display_name',
+        'role',
+        'email_verified',
+        'disabled',
+        'mfa_enabled',
+        'last_seen_at',
+        'created_at',
+      ],
+      await Promise.all(
+        rows.map(async (user) => [
+          user.id,
+          user.email,
+          user.display_name ?? '',
+          user.role,
+          user.email_verified ? 'yes' : 'no',
+          user.disabled ? 'yes' : 'no',
+          (await isMfaEnabled(db, user.id)) ? 'yes' : 'no',
+          user.last_seen_at ?? '',
+          user.created_at,
+        ]),
+      ),
+    );
+    await audit(db, auth.user.id, 'admin.export_users', null, { rows: rows.length }, clientIp(request));
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="users.csv"')
+      .header('cache-control', 'no-store')
+      .send(csv);
   });
 
   app.get('/v1/admin/users/:id', async (request) => {
@@ -475,17 +538,17 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
     };
   });
 
-  app.get('/v1/admin/audit', async (request) => {
-    await requireAdmin(db, config, request);
-    const query = z
-      .object({
-        action: z.string().trim().max(80).optional(),
-        actorUserId: z.string().trim().max(160).optional(),
-        limit: z.coerce.number().int().min(1).max(500).default(100),
-        offset: z.coerce.number().int().min(0).default(0),
-      })
-      .parse(request.query);
+  const auditFilterSchema = z.object({
+    action: z.string().trim().max(80).optional(),
+    actorUserId: z.string().trim().max(160).optional(),
+    /** Substring of the target, e.g. a user or vault id. */
+    target: z.string().trim().max(200).optional(),
+    /** Inclusive calendar days (YYYY-MM-DD, UTC). */
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+  });
 
+  function auditFilter(query: z.infer<typeof auditFilterSchema>): { where: string; params: unknown[] } {
     const filters: string[] = [];
     const params: unknown[] = [];
     if (query.action) {
@@ -496,7 +559,31 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
       filters.push('a.actor_user_id = ?');
       params.push(query.actorUserId);
     }
-    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    if (query.target) {
+      filters.push('a.target LIKE ?');
+      params.push(`%${query.target}%`);
+    }
+    // Timestamps are ISO strings, so a day range is a string range.
+    if (query.from) {
+      filters.push('a.created_at >= ?');
+      params.push(`${query.from}T00:00:00.000Z`);
+    }
+    if (query.to) {
+      filters.push('a.created_at < ?');
+      params.push(new Date(Date.parse(`${query.to}T00:00:00.000Z`) + 86_400_000).toISOString());
+    }
+    return { where: filters.length ? `WHERE ${filters.join(' AND ')}` : '', params };
+  }
+
+  app.get('/v1/admin/audit', async (request) => {
+    await requireAdmin(db, config, request);
+    const query = auditFilterSchema
+      .extend({
+        limit: z.coerce.number().int().min(1).max(500).default(100),
+        offset: z.coerce.number().int().min(0).default(0),
+      })
+      .parse(request.query);
+    const { where, params } = auditFilter(query);
 
     const rows = await db
       .prepare(
@@ -519,6 +606,38 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
         createdAt: row.created_at,
       })),
     };
+  });
+
+  /** The filtered audit trail as CSV, for an auditor or a spreadsheet. */
+  app.get('/v1/admin/audit/export.csv', async (request, reply) => {
+    const auth = await requireAdmin(db, config, request);
+    const query = auditFilterSchema.parse(request.query);
+    const { where, params } = auditFilter(query);
+    const rows = await db
+      .prepare(
+        `SELECT a.*, u.email FROM audit_log a
+       LEFT JOIN users u ON u.id = a.actor_user_id
+       ${where} ORDER BY a.created_at DESC LIMIT 50000`,
+      )
+      .all<Record<string, unknown>>(...params);
+    const csv = toCsv(
+      ['created_at', 'action', 'actor_email', 'actor_user_id', 'target', 'ip', 'detail'],
+      rows.map((row) => [
+        row.created_at,
+        row.action,
+        row.email ?? '',
+        row.actor_user_id ?? '',
+        row.target ?? '',
+        row.ip ?? '',
+        row.detail_json ?? '',
+      ]),
+    );
+    await audit(db, auth.user.id, 'admin.export_audit', null, { rows: rows.length }, clientIp(request));
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', 'attachment; filename="audit-log.csv"')
+      .header('cache-control', 'no-store')
+      .send(csv);
   });
 
   app.get('/v1/admin/settings', async (request) => {

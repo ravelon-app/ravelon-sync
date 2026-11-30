@@ -15,11 +15,11 @@ import {
   Td,
   Th,
   TableWrap,
-} from "../components/ui";
+} from "@/components/kit";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { formatBytes, formatNumber, formatRelative, personLabel } from "../lib/format";
-import { useAction, useAsync, useDocumentTitle } from "../lib/hooks";
+import { useAction, useAsync, useDocumentTitle, useCreateIntent } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import type { Vault, VaultMember, VaultRole } from "../lib/types";
 
@@ -40,6 +40,7 @@ export function Vaults() {
 
   const vaults = useAsync((signal) => api.get<{ vaults: Vault[] }>("/v1/vaults", { signal }), []);
   const [creating, setCreating] = useState(false);
+  useCreateIntent(() => setCreating(true));
   const [selected, setSelected] = useState<Vault | null>(null);
   const [deleting, setDeleting] = useState<Vault | null>(null);
   const [renaming, setRenaming] = useState<Vault | null>(null);

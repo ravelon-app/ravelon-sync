@@ -17,11 +17,11 @@ import {
   TableWrap,
   Td,
   Th,
-} from "../../components/ui";
+} from "@/components/kit";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { formatRelative } from "../../lib/format";
-import { useAction, useAsync, useDocumentTitle } from "../../lib/hooks";
+import { useAction, useAsync, useDocumentTitle, useCreateIntent } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { AccountInvite, CreatedInvite, UserRole } from "../../lib/types";
 
@@ -43,6 +43,7 @@ export function AdminInvites() {
   );
   const { run, pending, error } = useAction();
   const [creating, setCreating] = useState(false);
+  useCreateIntent(() => setCreating(true));
   const [created, setCreated] = useState<CreatedInvite | null>(null);
 
   const revoke = async (id: string) => {

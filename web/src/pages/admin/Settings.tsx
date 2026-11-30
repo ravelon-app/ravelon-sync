@@ -13,7 +13,7 @@ import {
   Select,
   Textarea,
   Toggle,
-} from "../../components/ui";
+} from "@/components/kit";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useAction, useAsync, useDocumentTitle } from "../../lib/hooks";
@@ -53,7 +53,7 @@ const REGISTRATION_MODES: Array<{
 
 export function AdminSettings() {
   const { t } = useI18n();
-  const { config, reloadConfig } = useAuth();
+  const { config, reloadConfig, reloadAccount } = useAuth();
   useDocumentTitle(t("admin.settingsTitle"), config?.serverName);
 
   const settings = useAsync((signal) => api.get<AdminSettingsData>("/v1/admin/settings", { signal }), []);
@@ -74,7 +74,8 @@ export function AdminSettings() {
             initial={settings.data.platform}
             onSaved={async () => {
               settings.reload();
-              await reloadConfig();
+              // The announcement banner is part of the account bundle.
+              await Promise.all([reloadConfig(), reloadAccount().catch(() => null)]);
             }}
           />
           <SmtpPanel settings={settings.data} onSaved={settings.reload} />
@@ -201,6 +202,36 @@ function PlatformPanel({ initial, onSaved }: { initial: PlatformSettings; onSave
               />
             </Field>
           ) : null}
+        </div>
+
+        <div className="space-y-4 border-t border-line-soft pt-5">
+          <div>
+            <p className="text-[13px] font-medium text-foreground">{t("admin.settingsAnnouncement")}</p>
+            <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg3">
+              {t("admin.settingsAnnouncementHint")}
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
+            <Field label={t("admin.settingsAnnouncementMessage")} htmlFor="announcement-message">
+              <Textarea
+                id="announcement-message"
+                value={form.announcementMessage ?? ""}
+                onChange={(event) => update("announcementMessage", event.target.value)}
+                maxLength={500}
+                className="min-h-20"
+              />
+            </Field>
+            <Field label={t("admin.settingsAnnouncementTone")} htmlFor="announcement-tone">
+              <Select
+                id="announcement-tone"
+                value={form.announcementTone ?? "info"}
+                onChange={(event) => update("announcementTone", event.target.value as "info" | "warn")}
+              >
+                <option value="info">{t("admin.settingsAnnouncementInfo")}</option>
+                <option value="warn">{t("admin.settingsAnnouncementWarn")}</option>
+              </Select>
+            </Field>
+          </div>
         </div>
 
         <div className="grid gap-4 border-t border-line-soft pt-5 sm:grid-cols-2">
