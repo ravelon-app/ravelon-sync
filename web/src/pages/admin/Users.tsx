@@ -1,5 +1,16 @@
 import { useState } from "react";
-import { KeyRound, MoreHorizontal, Search, ShieldCheck, ShieldOff, Trash2, UserCog } from "lucide-react";
+import {
+  Download,
+  KeyRound,
+  LogOut,
+  MoreHorizontal,
+  Search,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  UserCog,
+} from "lucide-react";
+import { toast } from "sonner";
 
 import {
   Badge,
@@ -16,15 +27,16 @@ import {
   TableWrap,
   Td,
   Th,
-} from "../../components/ui";
-import { api } from "../../lib/api";
+} from "@/components/kit";
+import { api, downloadFile } from "../../lib/api";
 import { useAccount, useAuth } from "../../lib/auth";
 import { formatRelative, personLabel } from "../../lib/format";
-import { useAction, useAsync, useDocumentTitle } from "../../lib/hooks";
+import { describeError, useAction, useAsync, useDebounced, useDocumentTitle } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { AdminUser } from "../../lib/types";
 
-type Filter = "all" | "admin" | "disabled";
+type Filter = "all" | "admin" | "disabled" | "unverified";
+type Sort = "newest" | "oldest" | "email" | "name" | "activity";
 
 export function AdminUsers() {
   const { t, locale } = useI18n();
@@ -34,24 +46,54 @@ export function AdminUsers() {
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("newest");
   const [open, setOpen] = useState<AdminUser | null>(null);
+  const [exporting, setExporting] = useState(false);
+  // One request when typing pauses, not one per keystroke.
+  const query = useDebounced(search.trim());
+
+  const params = () => {
+    const next = new URLSearchParams({ sort });
+    if (query) next.set("search", query);
+    if (filter === "admin") next.set("role", "admin");
+    if (filter === "disabled") next.set("status", "disabled");
+    if (filter === "unverified") next.set("verification", "unverified");
+    return next;
+  };
 
   const users = useAsync(
     (signal) => {
-      const query = new URLSearchParams({ limit: "200" });
-      if (search.trim()) query.set("search", search.trim());
-      if (filter === "admin") query.set("role", "admin");
-      if (filter === "disabled") query.set("status", "disabled");
-      return api.get<{ total: number; users: AdminUser[] }>(`/v1/admin/users?${query}`, { signal });
+      const next = params();
+      next.set("limit", "200");
+      return api.get<{ total: number; users: AdminUser[] }>(`/v1/admin/users?${next}`, { signal });
     },
-    [search, filter],
+    [query, filter, sort],
   );
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await downloadFile(`/v1/admin/users/export.csv?${params()}`, "users.csv");
+    } catch (error) {
+      toast.error(describeError(error, t));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const list = users.data?.users ?? [];
 
   return (
     <>
-      <PageHeader title={t("admin.usersTitle")} description={t("admin.usersSubtitle")} />
+      <PageHeader
+        title={t("admin.usersTitle")}
+        description={t("admin.usersSubtitle")}
+        action={
+          <Button icon={<Download />} loading={exporting} onClick={() => void exportCsv()}>
+            {t("admin.exportCsv")}
+          </Button>
+        }
+      />
 
       <div className="mb-4 flex flex-wrap gap-3">
         <div className="relative min-w-56 flex-1">
@@ -73,6 +115,19 @@ export function AdminUsers() {
           <option value="all">{t("admin.filterAll")}</option>
           <option value="admin">{t("admin.filterAdmins")}</option>
           <option value="disabled">{t("admin.filterDisabled")}</option>
+          <option value="unverified">{t("admin.filterUnverified")}</option>
+        </Select>
+        <Select
+          value={sort}
+          onChange={(event) => setSort(event.target.value as Sort)}
+          aria-label={t("admin.sortLabel")}
+          className="w-auto"
+        >
+          <option value="newest">{t("admin.sortNewest")}</option>
+          <option value="oldest">{t("admin.sortOldest")}</option>
+          <option value="activity">{t("admin.sortActivity")}</option>
+          <option value="name">{t("admin.sortName")}</option>
+          <option value="email">{t("admin.sortEmail")}</option>
         </Select>
       </div>
 
@@ -83,7 +138,15 @@ export function AdminUsers() {
       ) : null}
 
       <Panel>
-        {users.loading ? (
+        {users.data ? (
+          <div className="flex items-center justify-between border-b border-line-soft px-5 py-2.5 text-[12px] text-fg3">
+            <span>{t("admin.userCount", { count: users.data.total })}</span>
+            {users.data.total > list.length ? (
+              <span>{t("admin.userCountShown", { count: list.length })}</span>
+            ) : null}
+          </div>
+        ) : null}
+        {users.loading && !users.data ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
           <EmptyState title={t("admin.noUsers")} />
@@ -179,7 +242,9 @@ function UserActionsDialog({
 }) {
   const { t } = useI18n();
   const { run, pending, error } = useAction();
-  const [confirming, setConfirming] = useState<"disable" | "delete" | "password" | "mfa" | null>(null);
+  const [confirming, setConfirming] = useState<"disable" | "delete" | "password" | "mfa" | "sessions" | null>(
+    null,
+  );
   const [reason, setReason] = useState("");
   const [newPassword, setNewPassword] = useState("");
 
@@ -200,6 +265,7 @@ function UserActionsDialog({
     if (result === undefined) return;
     setConfirming(null);
     setNewPassword("");
+    toast.success(t("common.saved"));
     onChanged();
     onClose();
   };
@@ -287,6 +353,22 @@ function UserActionsDialog({
               </Button>
             </div>
           </div>
+        ) : confirming === "sessions" ? (
+          <div className="space-y-3">
+            <Notice tone="warn">{t("admin.userRevokeSessionsBody", { email: user.email })}</Notice>
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setConfirming(null)}>{t("common.cancel")}</Button>
+              <Button
+                variant="danger"
+                loading={pending}
+                onClick={() =>
+                  void act(() => api.post(`/v1/admin/users/${encodeURIComponent(user.id)}/revoke-sessions`))
+                }
+              >
+                {t("admin.userRevokeSessions")}
+              </Button>
+            </div>
+          </div>
         ) : confirming === "delete" ? (
           <div className="space-y-3">
             <Notice tone="danger">{t("admin.userDeleteBody", { email: user.email })}</Notice>
@@ -313,6 +395,12 @@ function UserActionsDialog({
               icon={<KeyRound className="h-4 w-4" />}
               label={t("admin.userSetPassword")}
               onClick={() => setConfirming("password")}
+            />
+            <ActionRow
+              icon={<LogOut className="h-4 w-4" />}
+              label={t("admin.userRevokeSessions")}
+              onClick={() => setConfirming("sessions")}
+              disabled={isSelf}
             />
             {user.mfaEnabled ? (
               <ActionRow
@@ -369,7 +457,7 @@ function ActionRow({
       onClick={onClick}
       disabled={disabled}
       className={[
-        "flex w-full items-center gap-3 rounded-lg border border-line px-3.5 py-2.5 text-left text-[13px]",
+        "flex w-full items-center gap-3 rounded-md border border-border px-3.5 py-2.5 text-left text-[13px]",
         "transition-colors disabled:cursor-not-allowed disabled:opacity-40",
         danger
           ? "text-danger hover:border-danger/50 hover:bg-danger/8"

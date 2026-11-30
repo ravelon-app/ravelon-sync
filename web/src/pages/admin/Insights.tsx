@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { Database, ScrollText } from "lucide-react";
+import { Database, Download, ScrollText, X } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   Badge,
+  Button,
   EmptyState,
+  Field,
   Input,
   LoadingBlock,
   Notice,
@@ -14,11 +17,11 @@ import {
   TableWrap,
   Td,
   Th,
-} from "../../components/ui";
-import { api } from "../../lib/api";
+} from "@/components/kit";
+import { api, downloadFile } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { formatBytes, formatNumber, formatRelative } from "../../lib/format";
-import { useAsync, useDocumentTitle } from "../../lib/hooks";
+import { describeError, useAsync, useDebounced, useDocumentTitle } from "../../lib/hooks";
 import { useI18n } from "../../lib/i18n";
 import type { AdminVault, AuditEntry } from "../../lib/types";
 
@@ -118,28 +121,104 @@ export function AdminAudit() {
   useDocumentTitle(t("admin.auditTitle"), config?.serverName);
 
   const [action, setAction] = useState("");
+  const [target, setTarget] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const actionQuery = useDebounced(action.trim());
+  const targetQuery = useDebounced(target.trim());
+  const filtered = Boolean(action || target || from || to);
+
+  const params = () => {
+    const query = new URLSearchParams();
+    if (actionQuery) query.set("action", actionQuery);
+    if (targetQuery) query.set("target", targetQuery);
+    if (from) query.set("from", from);
+    if (to) query.set("to", to);
+    return query;
+  };
+
   const entries = useAsync(
     (signal) => {
-      const query = new URLSearchParams({ limit: "200" });
-      if (action.trim()) query.set("action", action.trim());
+      const query = params();
+      query.set("limit", "200");
       return api.get<{ total: number; entries: AuditEntry[] }>(`/v1/admin/audit?${query}`, { signal });
     },
-    [action],
+    [actionQuery, targetQuery, from, to],
   );
 
   const list = entries.data?.entries ?? [];
 
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      await downloadFile(`/v1/admin/audit/export.csv?${params()}`, "audit-log.csv");
+    } catch (error) {
+      toast.error(describeError(error, t));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const clear = () => {
+    setAction("");
+    setTarget("");
+    setFrom("");
+    setTo("");
+  };
+
   return (
     <>
-      <PageHeader title={t("admin.auditTitle")} description={t("admin.auditSubtitle")} />
+      <PageHeader
+        title={t("admin.auditTitle")}
+        description={t("admin.auditSubtitle")}
+        action={
+          <Button icon={<Download />} loading={exporting} onClick={() => void exportCsv()}>
+            {t("admin.exportCsv")}
+          </Button>
+        }
+      />
 
-      <div className="mb-4 max-w-sm">
-        <Input
-          value={action}
-          onChange={(event) => setAction(event.target.value)}
-          placeholder={t("admin.auditFilter")}
-          aria-label={t("admin.auditFilter")}
-        />
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto_auto] lg:items-end">
+        <Field label={t("admin.auditAction")} htmlFor="audit-action">
+          <Input
+            id="audit-action"
+            value={action}
+            onChange={(event) => setAction(event.target.value)}
+            placeholder={t("admin.auditFilter")}
+            className="font-mono text-[13px]"
+          />
+        </Field>
+        <Field label={t("admin.auditTarget")} htmlFor="audit-target">
+          <Input
+            id="audit-target"
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+            placeholder={t("admin.auditTargetHint")}
+            className="font-mono text-[13px]"
+          />
+        </Field>
+        <Field label={t("admin.auditFrom")} htmlFor="audit-from">
+          <Input
+            id="audit-from"
+            type="date"
+            value={from}
+            max={to || undefined}
+            onChange={(event) => setFrom(event.target.value)}
+          />
+        </Field>
+        <Field label={t("admin.auditTo")} htmlFor="audit-to">
+          <Input
+            id="audit-to"
+            type="date"
+            value={to}
+            min={from || undefined}
+            onChange={(event) => setTo(event.target.value)}
+          />
+        </Field>
+        <Button variant="ghost" icon={<X />} onClick={clear} disabled={!filtered}>
+          {t("admin.auditClear")}
+        </Button>
       </div>
 
       {entries.error ? (
@@ -159,10 +238,10 @@ export function AdminAudit() {
               : undefined
           }
         />
-        {entries.loading ? (
+        {entries.loading && !entries.data ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
-          <EmptyState icon={<ScrollText className="h-7 w-7" />} title={t("admin.noAudit")} />
+          <EmptyState icon={<ScrollText />} title={t("admin.noAudit")} />
         ) : (
           <TableWrap>
             <table className="w-full border-collapse">
@@ -179,9 +258,23 @@ export function AdminAudit() {
                   <tr key={entry.id} className="transition-colors hover:bg-raised/40">
                     <Td className="whitespace-nowrap">{formatRelative(entry.createdAt, locale)}</Td>
                     <Td>
-                      <code className="font-mono text-[12px] text-fg">{entry.action}</code>
+                      <button
+                        type="button"
+                        onClick={() => setAction(entry.action)}
+                        className="rounded font-mono text-[12px] text-foreground underline-offset-2 hover:text-teal hover:underline"
+                        title={t("admin.auditFilterBy")}
+                      >
+                        {entry.action}
+                      </button>
                       {entry.target ? (
-                        <span className="mt-0.5 block font-mono text-[11px] text-fg3">{entry.target}</span>
+                        <button
+                          type="button"
+                          onClick={() => setTarget(entry.target ?? "")}
+                          className="mt-0.5 block rounded font-mono text-[11px] text-fg3 underline-offset-2 hover:text-teal hover:underline"
+                          title={t("admin.auditFilterBy")}
+                        >
+                          {entry.target}
+                        </button>
                       ) : null}
                     </Td>
                     <Td>

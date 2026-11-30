@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#0B1117"/>
-  <path d="M10 22V10h6.4a3.8 3.8 0 0 1 1.2 7.4L21 22h-3.3l-3-4.2H12.8V22H10Zm2.8-6.6h3.4a1.6 1.6 0 0 0 0-3.2h-3.4v3.2Z" fill="#16D6C7"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="340" viewBox="50 44 340 340" role="img" aria-label="Ravelon">
+  <rect x="50" y="44" width="340" height="340" rx="72" fill="#0B1117"/>
+  <path d="M100 132 L160 104 L160 145 L206 118 L206 66 L220 58 L234 66 L234 118 L280 145 L280 104 L340 132 L340 302 L220 370 L100 302 Z M142 162 L220 125 L298 162 L298 282 L220 328 L142 282 Z" fill="#F4F7FA" fill-rule="evenodd"/>
+  <path d="M168 183 L199 214 L168 245" fill="none" stroke="#16D6C7" stroke-width="24" stroke-linecap="square" stroke-linejoin="miter"/>
+  <rect x="222" y="225" width="56" height="20" fill="#16D6C7"/>
+  <path d="M170 274 L210 252 L210 344 L170 320 Z" fill="#16D6C7"/>
+  <path d="M232 252 L270 274 L270 320 L232 344 Z" fill="#F4F7FA"/>
 </svg>

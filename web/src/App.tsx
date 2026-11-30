@@ -2,11 +2,15 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useSearchParams } 
 import type { ReactNode } from "react";
 
 import { Shell } from "./components/Shell";
-import { Notice, Spinner } from "./components/ui";
+import { Notice, Spinner } from "@/components/kit";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { safeNext } from "./lib/navigation";
 import { I18nProvider, useI18n } from "./lib/i18n";
-import { Account } from "./pages/Account";
+import { Account, ConfirmEmailChange } from "./pages/Account";
+import { Activity } from "./pages/Activity";
+import { PublicLinks } from "./pages/PublicLinks";
 import { Devices } from "./pages/Devices";
 import { LinkDevice } from "./pages/LinkDevice";
 import { Overview } from "./pages/Overview";
@@ -27,9 +31,12 @@ export function App() {
   return (
     <I18nProvider>
       <AuthProvider>
-        <BrowserRouter>
-          <Router />
-        </BrowserRouter>
+        <TooltipProvider delayDuration={300}>
+          <BrowserRouter>
+            <Router />
+          </BrowserRouter>
+          <Toaster position="bottom-right" richColors={false} closeButton />
+        </TooltipProvider>
       </AuthProvider>
     </I18nProvider>
   );
@@ -87,6 +94,7 @@ function Router() {
       />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/confirm-email-change" element={<ConfirmEmailChange />} />
       {/* Reachable signed out on purpose: both send the visitor to sign in and
           then bring them straight back with the token intact. */}
       <Route path="/link-device" element={<LinkDevice />} />
@@ -106,6 +114,8 @@ function Router() {
         <Route path="/devices" element={<Devices />} />
         <Route path="/account" element={<Account />} />
         <Route path="/security" element={<Security />} />
+        <Route path="/activity" element={<Activity />} />
+        <Route path="/links" element={<PublicLinks />} />
         <Route
           path="/admin"
           element={

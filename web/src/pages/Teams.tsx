@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Crown, Plus, Trash2, UserPlus, Users } from "lucide-react";
+import { Crown, MoreHorizontal, Plus, Trash2, UserPlus, Users } from "lucide-react";
+import { toast } from "sonner";
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 import { AuthLayout } from "../components/Shell";
 import {
@@ -17,11 +26,11 @@ import {
   PanelHeader,
   PageHeader,
   Select,
-} from "../components/ui";
+} from "@/components/kit";
 import { api } from "../lib/api";
 import { useAccount, useAuth } from "../lib/auth";
 import { formatRelative, personLabel } from "../lib/format";
-import { useAction, useAsync, useDocumentTitle } from "../lib/hooks";
+import { useAction, useAsync, useDocumentTitle, useCreateIntent } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import type { CreatedTeamInvite, Team, TeamInvite, TeamMember, TeamRole, VaultRole } from "../lib/types";
 
@@ -55,6 +64,7 @@ export function Teams() {
 
   const teams = useAsync((signal) => api.get<{ teams: Team[] }>("/v1/teams", { signal }), []);
   const [creating, setCreating] = useState(false);
+  useCreateIntent(() => setCreating(true));
   const [openTeamId, setOpenTeamId] = useState<string | null>(null);
 
   const list = teams.data?.teams ?? [];
@@ -241,14 +251,28 @@ function TeamDetailDialog({
   };
 
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [transferTo, setTransferTo] = useState<TeamMember | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [name, setName] = useState(team?.name ?? "");
   // biome-ignore lint/correctness/useExhaustiveDependencies: switching to another team resets the dialog state
   useEffect(() => {
     setName(team?.name ?? "");
     setConfirmingDelete(false);
+    setTransferTo(null);
     setConfirmation("");
   }, [team?.id, team?.name]);
+
+  const transfer = async (member: TeamMember) => {
+    if (!team) return;
+    const moved = await run(() =>
+      api.post(`/v1/teams/${encodeURIComponent(team.id)}/transfer-ownership`, { userId: member.id }),
+    );
+    if (moved === undefined) return;
+    toast.success(t("teams.transferDone", { name: personLabel(member) }));
+    setTransferTo(null);
+    onChanged();
+    onClose();
+  };
 
   const deleteTeam = async () => {
     if (!team) return;
@@ -279,7 +303,14 @@ function TeamDetailDialog({
             : undefined
         }
         footer={
-          confirmingDelete ? (
+          transferTo ? (
+            <>
+              <Button onClick={() => setTransferTo(null)}>{t("common.cancel")}</Button>
+              <Button variant="primary" loading={pending} onClick={() => void transfer(transferTo)}>
+                {t("teams.transfer")}
+              </Button>
+            </>
+          ) : confirmingDelete ? (
             <>
               <Button onClick={() => setConfirmingDelete(false)}>{t("common.cancel")}</Button>
               <Button
@@ -305,6 +336,12 @@ function TeamDetailDialog({
       >
         <div className="space-y-5">
           {error ? <Notice tone="danger">{error}</Notice> : null}
+
+          {transferTo ? (
+            <Notice tone="warn" title={t("teams.transferOwnership")}>
+              {t("teams.transferBody", { email: transferTo.email, team: team?.name ?? "" })}
+            </Notice>
+          ) : null}
 
           {confirmingDelete ? (
             // Deleting a team takes its vaults and every record in them; one
@@ -378,13 +415,34 @@ function TeamDetailDialog({
                         {teamRoleLabel(t, member.role)}
                       </Badge>
                       {canAdmin && member.role !== "owner" ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon={<Trash2 className="h-3.5 w-3.5" />}
-                          aria-label={t("teams.removeMember")}
-                          onClick={() => void removeMember(member.id)}
-                        />
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              icon={<MoreHorizontal />}
+                              aria-label={t("common.actions")}
+                            />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="min-w-48">
+                            {team?.role === "owner" ? (
+                              <>
+                                <DropdownMenuItem onSelect={() => setTransferTo(member)}>
+                                  <Crown />
+                                  {t("teams.transfer")}
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                              </>
+                            ) : null}
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() => void removeMember(member.id)}
+                            >
+                              <Trash2 />
+                              {t("teams.removeMember")}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       ) : null}
                     </div>
                   </li>

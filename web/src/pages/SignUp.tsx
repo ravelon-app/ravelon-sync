@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Ticket } from "lucide-react";
 
 import { AuthLayout } from "../components/Shell";
-import { Button, Field, Input, Notice } from "../components/ui";
+import { Button, Field, Input, Notice } from "@/components/kit";
 import { useAuth } from "../lib/auth";
 import { useAction } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";

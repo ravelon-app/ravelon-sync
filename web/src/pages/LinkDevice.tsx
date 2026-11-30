@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Monitor, Smartphone } from "lucide-react";
 
 import { AuthLayout } from "../components/Shell";
-import { Button, Field, Input, LoadingBlock, Notice } from "../components/ui";
+import { Button, Field, Input, LoadingBlock, Notice } from "@/components/kit";
 import { api } from "../lib/api";
 import { useAccount, useAuth } from "../lib/auth";
 import { useAction, useAsync } from "../lib/hooks";

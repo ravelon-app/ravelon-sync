@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { AuthLayout } from "../components/Shell";
-import { Button, Field, Input, Notice, Spinner } from "../components/ui";
+import { Button, Field, Input, Notice, Spinner } from "@/components/kit";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useAction } from "../lib/hooks";

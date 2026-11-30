@@ -35,6 +35,12 @@ export const platformSettingsSchema = z.object({
   /** Read-only mode for maintenance. Sign-in and reads stay up; writes are refused. */
   maintenanceMode: z.boolean().default(false),
   maintenanceMessage: z.string().trim().max(500).default(''),
+  /**
+   * A banner every signed-in person sees, for planned work or a policy
+   * change. Empty shows nothing. Unlike maintenance mode it blocks nothing.
+   */
+  announcementMessage: z.string().trim().max(500).default(''),
+  announcementTone: z.enum(['info', 'warn']).default('info'),
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;
 

@@ -14,7 +14,7 @@ import {
   Panel,
   PanelHeader,
   PageHeader,
-} from "../components/ui";
+} from "@/components/kit";
 import { api } from "../lib/api";
 import { useAccount, useAuth } from "../lib/auth";
 import { formatDateTime } from "../lib/format";

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
-import { nowIso } from '../config.js';
+import { newId, nowIso } from '../config.js';
 import {
   countUnusedRecoveryCodes,
   confirmTotpEnrollment,
@@ -13,9 +13,12 @@ import {
 } from '../auth/mfa.js';
 import { generateTotpSecret, totpUri } from '../auth/totp.js';
 import { verifyReauth } from '../auth/reauth.js';
-import { LIVE_DEVICE_SQL, requireAuth, revokeAllSessions } from '../auth/sessions.js';
+import { getUserByEmail, LIVE_DEVICE_SQL, requireAuth, revokeAllSessions } from '../auth/sessions.js';
+import { resolveSmtp, sendMail } from '../email/mailer.js';
+import { emailChangedNotice, emailChangeEmail } from '../email/templates.js';
 import { assertOwnsNoTeams, deleteAccount } from '../lib/accounts.js';
 import { audit } from '../lib/audit.js';
+import { randomToken, sha256 } from '../lib/crypto.js';
 import { ApiError } from '../lib/errors.js';
 import type { DeviceRow } from '../lib/rows.js';
 import { readSetting } from '../lib/settings.js';
@@ -23,11 +26,15 @@ import { listAccessibleVaults, publicVault } from '../lib/vaults.js';
 import {
   clientIp,
   displayNameSchema,
+  emailSchema,
   emailVerificationRequired,
   mfaCodeSchema,
+  publicOrigin,
   type RouteContext,
 } from './context.js';
-import { publicUser } from './auth.js';
+import { invalidatePasswordResetTokens, publicUser } from './auth.js';
+
+const EMAIL_CHANGE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * MFA changes and account deletion need proof the person at the keyboard is
@@ -67,6 +74,173 @@ export function registerAccountRoutes(app: FastifyInstance, context: RouteContex
         .run(body.displayName?.trim() || null, nowIso(), auth.user.id);
     }
     return await accountBundle(context, auth.user.id);
+  });
+
+  /**
+   * Starts a change of sign-in address.
+   *
+   * Needs the password (and second factor) because the address is where reset
+   * links go: whoever controls it controls the account. Nothing changes until
+   * the link mailed to the new address is opened, so without working mail
+   * there is no way to prove the new address and the request is refused.
+   */
+  app.post('/v1/account/email/change', async (request, reply) => {
+    const auth = await requireAuth(db, config, request);
+    limiter.hit(`email-change:${auth.user.id}`, 5);
+    const body = z
+      .object({
+        newEmail: emailSchema,
+        password: z.string().min(1).max(512),
+        mfaCode: mfaCodeSchema.optional(),
+      })
+      .parse(request.body);
+    await verifyReauth(
+      context,
+      auth.user.id,
+      auth.user.password_hash,
+      { password: body.password, mfaCode: body.mfaCode },
+      { requireMfa: true, ip: clientIp(request) },
+    );
+
+    if (body.newEmail === auth.user.email) {
+      throw new ApiError(400, 'email_unchanged', 'This is already the address of this account');
+    }
+    const platform = await readSetting(db, 'platform');
+    assertDomainAllowed(platform, body.newEmail);
+    // Checked again on confirmation; this only saves a pointless mail.
+    if (await getUserByEmail(db, body.newEmail)) {
+      throw emailTaken();
+    }
+    if (!(await resolveSmtp(db, config))) {
+      throw new ApiError(
+        409,
+        'email_delivery_unavailable',
+        'This server cannot send mail, so a new address cannot be confirmed. Ask an administrator',
+      );
+    }
+
+    const token = randomToken('ect');
+    const expiresAt = new Date(Date.now() + EMAIL_CHANGE_TTL_MS).toISOString();
+    await db.transaction(async () => {
+      // One pending change at a time: an older link stops working.
+      await db
+        .prepare('UPDATE email_change_requests SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
+        .run(nowIso(), auth.user.id);
+      await db
+        .prepare(
+          `INSERT INTO email_change_requests (id, user_id, old_email, new_email, token_hash, expires_at, used_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        )
+        .run(newId(), auth.user.id, auth.user.email, body.newEmail, sha256(token), expiresAt, nowIso());
+    })();
+
+    const confirmUrl = `${publicOrigin(config, request)}/confirm-email-change?token=${encodeURIComponent(token)}`;
+    const delivery = await sendMail(
+      db,
+      config,
+      emailChangeEmail({
+        serverName: platform.serverName,
+        to: body.newEmail,
+        currentEmail: auth.user.email,
+        confirmUrl,
+        expiresAt,
+      }),
+    );
+    await audit(
+      db,
+      auth.user.id,
+      'account.email_change_request',
+      `user:${auth.user.id}`,
+      { delivered: delivery.sent },
+      clientIp(request),
+    );
+    if (!delivery.sent) {
+      throw new ApiError(
+        502,
+        'email_delivery_failed',
+        'The confirmation mail could not be sent. Try again later',
+      );
+    }
+    return reply.code(202).send({ requested: true, newEmail: body.newEmail, expiresAt });
+  });
+
+  /**
+   * Completes a change from the link in the mail. The token alone is the
+   * proof, like the verification link: it was only ever sent to the new
+   * address, after the password was confirmed.
+   */
+  app.post('/v1/account/email/change/confirm', async (request) => {
+    limiter.hit(`email-change-confirm:${clientIp(request)}`, config.rateLimit.authPerIpPerMin);
+    const body = z.object({ token: z.string().min(20).max(400) }).parse(request.body);
+    const invalid = () =>
+      new ApiError(400, 'invalid_email_change_token', 'This confirmation link is invalid or expired');
+
+    const changed = await db.transaction(async () => {
+      const row = await db.prepare('SELECT * FROM email_change_requests WHERE token_hash = ?').get<{
+        id: string;
+        user_id: string;
+        old_email: string;
+        new_email: string;
+        expires_at: string;
+        used_at: string | null;
+      }>(sha256(body.token));
+      if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) throw invalid();
+      const user = await db
+        .prepare('SELECT id, email, disabled FROM users WHERE id = ?')
+        .get<{ id: string; email: string; disabled: number }>(row.user_id);
+      // A request made before another change went through describes an
+      // account that no longer exists in that shape.
+      if (!user || user.disabled || user.email !== row.old_email) throw invalid();
+      // The allowed domains may have narrowed since the request was made.
+      assertDomainAllowed(await readSetting(db, 'platform'), row.new_email);
+      const claimed = await db
+        .prepare('UPDATE email_change_requests SET used_at = ? WHERE id = ? AND used_at IS NULL')
+        .run(nowIso(), row.id);
+      if (claimed.changes !== 1) throw invalid();
+      if (await getUserByEmail(db, row.new_email)) {
+        throw emailTaken();
+      }
+      let moved: { changes: number };
+      try {
+        // Conditional on the old address, so two links confirmed at the same
+        // moment cannot both apply: only the first still finds it.
+        moved = await db
+          .prepare(
+            'UPDATE users SET email = ?, email_verified = 1, updated_at = ? WHERE id = ? AND email = ?',
+          )
+          .run(row.new_email, nowIso(), row.user_id, row.old_email);
+      } catch (error) {
+        // Another account took the address between the check and the update.
+        if (isUniqueViolation(error)) throw emailTaken();
+        throw error;
+      }
+      if (moved.changes !== 1) throw invalid();
+      // Reset links already mailed to the old address must not outlive it.
+      await invalidatePasswordResetTokens(db, row.user_id);
+      return { userId: row.user_id, oldEmail: row.old_email, newEmail: row.new_email };
+    })();
+
+    await audit(
+      db,
+      changed.userId,
+      'account.email_change',
+      `user:${changed.userId}`,
+      null,
+      clientIp(request),
+    );
+    const platform = await readSetting(db, 'platform');
+    void sendMail(
+      db,
+      config,
+      emailChangedNotice({
+        serverName: platform.serverName,
+        to: changed.oldEmail,
+        newEmail: changed.newEmail,
+      }),
+    ).catch(() => {
+      // The change stands either way; the notice is a courtesy.
+    });
+    return { changed: true, email: changed.newEmail };
   });
 
   app.get('/v1/account/mfa', async (request) => {
@@ -310,6 +484,11 @@ export async function accountBundle(context: RouteContext, userId: string) {
       kind: 'selfHosted',
       serverName: platform.serverName,
       version: context.config.version,
+      // Only for signed-in people: an operator's notice may name internal
+      // plans that the sign-in page should not show to anyone passing by.
+      announcement: platform.announcementMessage
+        ? { message: platform.announcementMessage, tone: platform.announcementTone }
+        : null,
     },
     vaults: vaults.map(publicVault),
     mfaEnabled: await isMfaEnabled(db, userId),
@@ -358,4 +537,26 @@ function parseDetail(value: string | null): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function emailTaken(): ApiError {
+  return new ApiError(409, 'email_taken', 'Another account already uses this address');
+}
+
+/** In domain registration mode an account may only move within the listed domains. */
+function assertDomainAllowed(
+  platform: { registrationMode: string; allowedEmailDomains: string[] },
+  email: string,
+): void {
+  if (platform.registrationMode !== 'domain') return;
+  const domain = email.split('@')[1] ?? '';
+  if (!platform.allowedEmailDomains.includes(domain)) {
+    throw new ApiError(403, 'email_domain_not_allowed', 'This server only accepts the listed email domains');
+  }
+}
+
+/** A unique-constraint failure from either SQLite or PostgreSQL. */
+function isUniqueViolation(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === '23505' || code === 'SQLITE_CONSTRAINT_UNIQUE';
 }
