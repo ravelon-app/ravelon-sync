@@ -22,7 +22,7 @@ import {
   writeSetting,
 } from '../lib/settings.js';
 import { vaultStorageBytes } from '../lib/vaults.js';
-import { invalidatePasswordResetTokens, publicUser } from './auth.js';
+import { invalidateEmailChangeRequests, invalidatePasswordResetTokens, publicUser } from './auth.js';
 import {
   clientIp,
   emailSchema,
@@ -81,11 +81,12 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
   });
 
   const USER_SORTS = {
-    newest: 'created_at DESC',
-    oldest: 'created_at ASC',
-    email: 'email ASC',
-    name: 'LOWER(COALESCE(display_name, email)) ASC',
-    activity: "COALESCE(last_seen_at, '') DESC, created_at DESC",
+    // Each ends on the id so equal values page the same way every time.
+    newest: 'created_at DESC, id ASC',
+    oldest: 'created_at ASC, id ASC',
+    email: 'email ASC, id ASC',
+    name: 'LOWER(COALESCE(display_name, email)) ASC, id ASC',
+    activity: "COALESCE(last_seen_at, '') DESC, created_at DESC, id ASC",
   } as const;
   const userFilterSchema = z.object({
     search: z.string().trim().max(200).optional(),
@@ -337,6 +338,7 @@ export function registerAdminRoutes(app: FastifyInstance, context: RouteContext)
       .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
       .run(await hashPassword(body.newPassword), nowIso(), id);
     await invalidatePasswordResetTokens(db, id);
+    await invalidateEmailChangeRequests(db, id);
     await revokeAllSessions(db, id);
     await audit(db, auth.user.id, 'admin.password_set', `user:${id}`, null, clientIp(request));
     return { updated: true };

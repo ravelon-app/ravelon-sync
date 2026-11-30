@@ -36,6 +36,7 @@ async function main(): Promise<void> {
       await db.prepare('DELETE FROM refresh_tokens WHERE expires_at < ?').run(now);
       await db.prepare('DELETE FROM password_reset_tokens WHERE expires_at < ?').run(now);
       await db.prepare('DELETE FROM email_verifications WHERE expires_at < ?').run(now);
+      await db.prepare('DELETE FROM email_change_requests WHERE expires_at < ?').run(now);
       await db.prepare('DELETE FROM mfa_challenges WHERE expires_at < ?').run(now);
       await db.prepare('DELETE FROM desktop_auth_requests WHERE expires_at < ?').run(now);
       await deleteExpiredPublicLinks(db, now);

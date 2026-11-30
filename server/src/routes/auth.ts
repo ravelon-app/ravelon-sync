@@ -343,8 +343,10 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext):
     await db
       .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
       .run(await hashPassword(body.newPassword), nowIso(), auth.user.id);
-    // A reset link requested before the change must not be able to undo it.
+    // A reset link requested before the change must not be able to undo it,
+    // and neither may a pending address change started by whoever prompted it.
     await invalidatePasswordResetTokens(db, auth.user.id);
+    await invalidateEmailChangeRequests(db, auth.user.id);
     // Every other device is signed out: a password change is how someone
     // responds to a suspected compromise, and it has to actually end sessions.
     await revokeAllSessions(db, auth.user.id, auth.deviceId);
@@ -441,6 +443,7 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext):
       // Any other link sent before this reset is spent too, so an older mail
       // found later cannot set the password again.
       await invalidatePasswordResetTokens(db, row.user_id);
+      await invalidateEmailChangeRequests(db, row.user_id);
       return row.user_id;
     })();
 
@@ -490,6 +493,18 @@ export function registerAuthRoutes(app: FastifyInstance, context: RouteContext):
 export async function invalidatePasswordResetTokens(db: AppDatabase, userId: string): Promise<void> {
   await db
     .prepare('UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
+    .run(nowIso(), userId);
+}
+
+/**
+ * Marks every pending address change for an account as spent.
+ *
+ * A password change or reset is how an owner takes an account back; a change
+ * link already sitting in someone else's inbox must not survive it.
+ */
+export async function invalidateEmailChangeRequests(db: AppDatabase, userId: string): Promise<void> {
+  await db
+    .prepare('UPDATE email_change_requests SET used_at = ? WHERE user_id = ? AND used_at IS NULL')
     .run(nowIso(), userId);
 }
 

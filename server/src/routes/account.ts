@@ -106,19 +106,10 @@ export function registerAccountRoutes(app: FastifyInstance, context: RouteContex
       throw new ApiError(400, 'email_unchanged', 'This is already the address of this account');
     }
     const platform = await readSetting(db, 'platform');
-    if (platform.registrationMode === 'domain') {
-      const domain = body.newEmail.split('@')[1] ?? '';
-      if (!platform.allowedEmailDomains.includes(domain)) {
-        throw new ApiError(
-          403,
-          'email_domain_not_allowed',
-          'This server only accepts the listed email domains',
-        );
-      }
-    }
+    assertDomainAllowed(platform, body.newEmail);
     // Checked again on confirmation; this only saves a pointless mail.
     if (await getUserByEmail(db, body.newEmail)) {
-      throw new ApiError(409, 'email_taken', 'Another account already uses this address');
+      throw emailTaken();
     }
     if (!(await resolveSmtp(db, config))) {
       throw new ApiError(
@@ -200,16 +191,30 @@ export function registerAccountRoutes(app: FastifyInstance, context: RouteContex
       // A request made before another change went through describes an
       // account that no longer exists in that shape.
       if (!user || user.disabled || user.email !== row.old_email) throw invalid();
+      // The allowed domains may have narrowed since the request was made.
+      assertDomainAllowed(await readSetting(db, 'platform'), row.new_email);
       const claimed = await db
         .prepare('UPDATE email_change_requests SET used_at = ? WHERE id = ? AND used_at IS NULL')
         .run(nowIso(), row.id);
       if (claimed.changes !== 1) throw invalid();
       if (await getUserByEmail(db, row.new_email)) {
-        throw new ApiError(409, 'email_taken', 'Another account already uses this address');
+        throw emailTaken();
       }
-      await db
-        .prepare('UPDATE users SET email = ?, email_verified = 1, updated_at = ? WHERE id = ?')
-        .run(row.new_email, nowIso(), row.user_id);
+      let moved: { changes: number };
+      try {
+        // Conditional on the old address, so two links confirmed at the same
+        // moment cannot both apply: only the first still finds it.
+        moved = await db
+          .prepare(
+            'UPDATE users SET email = ?, email_verified = 1, updated_at = ? WHERE id = ? AND email = ?',
+          )
+          .run(row.new_email, nowIso(), row.user_id, row.old_email);
+      } catch (error) {
+        // Another account took the address between the check and the update.
+        if (isUniqueViolation(error)) throw emailTaken();
+        throw error;
+      }
+      if (moved.changes !== 1) throw invalid();
       // Reset links already mailed to the old address must not outlive it.
       await invalidatePasswordResetTokens(db, row.user_id);
       return { userId: row.user_id, oldEmail: row.old_email, newEmail: row.new_email };
@@ -532,4 +537,26 @@ function parseDetail(value: string | null): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+function emailTaken(): ApiError {
+  return new ApiError(409, 'email_taken', 'Another account already uses this address');
+}
+
+/** In domain registration mode an account may only move within the listed domains. */
+function assertDomainAllowed(
+  platform: { registrationMode: string; allowedEmailDomains: string[] },
+  email: string,
+): void {
+  if (platform.registrationMode !== 'domain') return;
+  const domain = email.split('@')[1] ?? '';
+  if (!platform.allowedEmailDomains.includes(domain)) {
+    throw new ApiError(403, 'email_domain_not_allowed', 'This server only accepts the listed email domains');
+  }
+}
+
+/** A unique-constraint failure from either SQLite or PostgreSQL. */
+function isUniqueViolation(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === '23505' || code === 'SQLITE_CONSTRAINT_UNIQUE';
 }

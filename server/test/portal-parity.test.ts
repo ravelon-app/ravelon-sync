@@ -117,6 +117,43 @@ describe('email change', () => {
     const me = await api(server, 'GET', '/v1/account/me', { token: user.accessToken });
     assert.equal(me.body.user.email, 'race@example.com');
   });
+
+  test('changing the password cancels a pending change', async () => {
+    const user = await register(server, 'reclaim@example.com');
+    const token = 'ect_reclaim-token-0123456789abcdef0';
+    await pendingChange(user, 'attacker@example.com', token);
+    const changed = await api(server, 'POST', '/v1/auth/password/change', {
+      token: user.accessToken,
+      body: { currentPassword: user.password, newPassword: 'a-fresh-password-456' },
+    });
+    assert.equal(changed.status, 204);
+    const confirmed = await api(server, 'POST', '/v1/account/email/change/confirm', { body: { token } });
+    assert.equal(confirmed.status, 400);
+    const row = await server.db
+      .prepare('SELECT email FROM users WHERE id = ?')
+      .get<{ email: string }>(user.userId);
+    assert.equal(row?.email, 'reclaim@example.com');
+  });
+
+  test('a domain removed from the allowed list stops a pending change', async () => {
+    const user = await register(server, 'domain@example.com');
+    const token = 'ect_domain-token-0123456789abcdef00';
+    await pendingChange(user, 'domain@elsewhere.test', token);
+    await api(server, 'PUT', '/v1/admin/settings/platform', {
+      token: admin.accessToken,
+      body: { serverName: 'Test Server', registrationMode: 'domain', allowedEmailDomains: ['example.com'] },
+    });
+    try {
+      const confirmed = await api(server, 'POST', '/v1/account/email/change/confirm', { body: { token } });
+      assert.equal(confirmed.status, 403);
+      assert.equal(confirmed.body.error.code, 'email_domain_not_allowed');
+    } finally {
+      await api(server, 'PUT', '/v1/admin/settings/platform', {
+        token: admin.accessToken,
+        body: { serverName: 'Test Server', registrationMode: 'open' },
+      });
+    }
+  });
 });
 
 describe('announcement and admin exports', () => {
