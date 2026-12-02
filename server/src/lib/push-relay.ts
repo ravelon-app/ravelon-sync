@@ -6,7 +6,7 @@ import type { AppDatabase } from '../db/database.js';
 import { ApiError } from './errors.js';
 
 export const canonicalHostId = z.uuid().regex(/^[0-9a-f-]+$/);
-export const pushRegistration = z
+const iosRegistration = z
   .object({
     token: z.string().regex(/^[a-fA-F0-9]{64,512}$/),
     platform: z.literal('ios'),
@@ -15,6 +15,23 @@ export const pushRegistration = z
     agentAlerts: z.boolean().optional().default(false),
   })
   .strict();
+const androidRegistration = z.strictObject({
+  token: z.string().regex(/^[A-Za-z0-9_:-]{20,512}$/),
+  platform: z.literal('android'),
+  environment: z.enum(['development', 'production']),
+  topic: z.enum(['app.ravelon.android', 'app.ravelon.android.debug']),
+  binding: z.string().regex(/^[a-f0-9]{32}$/),
+  agentAlerts: z.boolean().optional().default(false),
+});
+export const pushRegistration = z
+  .discriminatedUnion('platform', [iosRegistration, androidRegistration])
+  .refine(
+    (input) =>
+      input.platform === 'ios' ||
+      input.topic ===
+        (input.environment === 'production' ? 'app.ravelon.android' : 'app.ravelon.android.debug'),
+    { path: ['topic'], message: 'Wrong package for this environment' },
+  );
 const sealedRef = z
   .string()
   .min(40)
@@ -131,7 +148,11 @@ export class PushRelay {
     revalidate: () => Promise<unknown>,
   ): Promise<void> {
     const id = `rps_${randomBytes(16).toString('hex')}`;
-    const token = input.token.toLowerCase();
+    const token = input.platform === 'ios' ? input.token.toLowerCase() : input.token;
+    // Keep the shipped APNs digest while separating FCM tokens from APNs.
+    const tokenHash = createHash('sha256')
+      .update(input.platform === 'ios' ? token : `android\0${token}`)
+      .digest('hex');
     const row = await this.db.transaction(async () => {
       await revalidate();
       const live = await this.db
@@ -142,7 +163,7 @@ export class PushRelay {
       if (!live?.expires_at) throw new ApiError(401, 'device_revoked', 'This device was signed out');
       const previous = await this.db
         .prepare('SELECT id, token FROM push_devices WHERE token_hash = ? OR (user_id = ? AND device_id = ?)')
-        .all<PushDevice>(createHash('sha256').update(token).digest('hex'), userId, deviceId);
+        .all<PushDevice>(tokenHash, userId, deviceId);
       for (const old of previous) await this.queueRemoval(old);
       const expiresAt = new Date(
         Math.min(Date.parse(live.expires_at), Date.now() + 60 * 24 * 60 * 60 * 1000),
@@ -155,7 +176,7 @@ export class PushRelay {
           userId,
           deviceId,
           token,
-          createHash('sha256').update(token).digest('hex'),
+          tokenHash,
           input.environment,
           input.topic,
           Number(input.agentAlerts),
@@ -171,6 +192,7 @@ export class PushRelay {
         environment: input.environment,
         topic: input.topic,
         agentAlerts: input.agentAlerts,
+        ...(input.platform === 'android' ? { binding: input.binding } : {}),
         expiresAt: row.expiresAt,
       });
       const result = z.object({ registered: z.literal(true) }).parse(await response.json());

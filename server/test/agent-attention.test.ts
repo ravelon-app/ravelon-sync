@@ -108,6 +108,45 @@ test('disabled push relay stores no token and advertises no attention capability
   }
 });
 
+test('Android registration relays the case-sensitive token and binding without sending account IDs', async () => {
+  const f = await fixture();
+  try {
+    const pixel = await login(f.server, f.owner.email, f.owner.password, { platform: 'android' });
+    assert.equal(pixel.status, 200);
+    const device = {
+      token: 'RavelonFcm:CaseSensitiveToken1234',
+      platform: 'android',
+      environment: 'development',
+      topic: 'app.ravelon.android.debug',
+      binding: 'ab'.repeat(16),
+      agentAlerts: true,
+    };
+    const registerAndroid = (body: unknown) =>
+      api(f.server, 'POST', '/v1/push/devices', { token: pixel.body.accessToken, body });
+    assert.equal((await registerAndroid({ ...device, binding: undefined })).status, 400);
+    assert.deepEqual((await registerAndroid(device)).body, { registered: true });
+    const forwarded = f.calls.find((call) => call.url.endsWith('/subscriptions'))!.body;
+    assert.deepEqual(Object.keys(forwarded).sort(), [
+      'agentAlerts',
+      'binding',
+      'environment',
+      'expiresAt',
+      'subscriptionId',
+      'token',
+      'topic',
+    ]);
+    assert.equal(forwarded.token, device.token);
+    assert.equal(forwarded.binding, device.binding);
+    assert.deepEqual((await f.send()).body, { accepted: 1 });
+    const outgoing = f.calls.find((call) => call.url.endsWith('/wake'))!.body;
+    assert.deepEqual(outgoing.subscriptionIds, [forwarded.subscriptionId]);
+    await api(f.server, 'DELETE', '/v1/push/devices', { token: pixel.body.accessToken });
+    assert.deepEqual(f.calls.find((call) => call.method === 'DELETE')?.body, { token: device.token });
+  } finally {
+    await f.server.close();
+  }
+});
+
 test('self-hosted relay is free, default-off and sends only sealed metadata via the fixed HTTPS endpoint', async () => {
   const f = await fixture();
   try {

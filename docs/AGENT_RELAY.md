@@ -1,12 +1,15 @@
 # Agent relay v1
 
-## Closed-app iOS alerts
+## Mobile alerts
 
 With the explicitly configured HTTPS push relay, capabilities add optional
 `attention:1`; otherwise it is absent and `POST /v1/push/devices` stores no
-token and answers `{registered:false}`. Registration validates the iOS token,
-environment and `app.ravelon.ios` topic, and optional boolean `agentAlerts`
-defaults false. A live session owns its registration. Token rotation and
+token and answers `{registered:false}`. iOS registers its APNs token,
+environment and `app.ravelon.ios` topic. Android uses `platform: "android"`, a
+case-sensitive FCM token, matching environment and package
+(`app.ravelon.android` for production, `app.ravelon.android.debug` for development),
+and a random 32-character lowercase hex `binding`. Optional boolean
+`agentAlerts` defaults false. A live session owns its registration. Token rotation and
 `DELETE /v1/push/devices` remove that session's old opaque relay subscription;
 deletion answers 204. Failed remote removals stay in a durable outbox and
 retry on later requests and once per minute. Expired/revoked/disabled sessions
@@ -23,7 +26,7 @@ base64url with 40 through 512 ASCII characters and at least 28 sealed bytes. Ext
 paths and plaintext thread IDs are refused. This free self-hosted path has no
 Cloud licence or payment check.
 
-Selection requires an enabled account, opted-in iOS registration, matching
+Selection requires an enabled account, opted-in mobile registration, matching
 device ownership and a live unrevoked/unexpired refresh session. Registration
 revalidates after remote HTTP, so sign-out or a newer registration in flight
 cannot enable a stale device. Its random `rps_` ID changes on registration,
@@ -40,9 +43,8 @@ A 429 has bounded `Retry-After` (1 through 3600 seconds); relay failures return
 202 `{accepted:number}` means accepted for processing, not displayed.
 
 `server/test/agent-attention.test.ts` exercises actual Fastify routes and an
-injected relay HTTP transport. The joint Cloud HTTP/2 capture exercises the
-APNs payload; neither proves Apple delivery. Final closed-app acceptance
-requires the signed iPhone build and real APNs service.
+injected relay HTTP transport. Cloud tests capture APNs and FCM payloads. Final
+mobile acceptance requires a signed build, a device and its push provider.
 
 The agent relay connects two authenticated sessions of the same account to a
 running desktop host. It is independent of encrypted vault record sync and its
