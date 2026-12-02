@@ -114,7 +114,7 @@ test('Android registration relays the case-sensitive token and binding without s
     const pixel = await login(f.server, f.owner.email, f.owner.password, { platform: 'android' });
     assert.equal(pixel.status, 200);
     const device = {
-      token: 'RavelonFcm:CaseSensitiveToken1234',
+      token: 'cAb12-DefGh3_iJKlMNopq',
       platform: 'android',
       environment: 'development',
       topic: 'app.ravelon.android.debug',

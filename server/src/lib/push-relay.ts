@@ -16,7 +16,7 @@ const iosRegistration = z
   })
   .strict();
 const androidRegistration = z.strictObject({
-  token: z.string().regex(/^[A-Za-z0-9_:-]{20,512}$/),
+  token: z.string().regex(/^[A-Za-z0-9_-]{20,128}$/),
   platform: z.literal('android'),
   environment: z.enum(['development', 'production']),
   topic: z.enum(['app.ravelon.android', 'app.ravelon.android.debug']),

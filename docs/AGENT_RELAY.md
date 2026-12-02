@@ -6,7 +6,7 @@ With the explicitly configured HTTPS push relay, capabilities add optional
 `attention:1`; otherwise it is absent and `POST /v1/push/devices` stores no
 token and answers `{registered:false}`. iOS registers its APNs token,
 environment and `app.ravelon.ios` topic. Android uses `platform: "android"`, a
-case-sensitive FCM token, matching environment and package
+case-sensitive Firebase Installation ID as `token`, matching environment and package
 (`app.ravelon.android` for production, `app.ravelon.android.debug` for development),
 and a random 32-character lowercase hex `binding`. Optional boolean
 `agentAlerts` defaults false. A live session owns its registration. Token rotation and
