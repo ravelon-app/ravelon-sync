@@ -347,6 +347,49 @@ describe('vault key material', () => {
     });
     assert.equal(replaced.status, 200);
   });
+  test('only one device can replace the same key envelope revision', async () => {
+    const current = { version: 1, purpose: 'ravelon-account-key-v1', nonce: 'first', ciphertext: 'sealed' };
+    const seeded = await api(server, 'PUT', '/v1/vault/key-material', {
+      token: user.accessToken,
+      body: { vaultId: 'kv', material: current },
+    });
+    assert.equal(seeded.status, 200);
+    const response = await api(server, 'GET', '/v1/vault/key-material?vaultId=kv', {
+      token: user.accessToken,
+    });
+    const etag = response.body.etag;
+    assert.equal(typeof etag, 'string');
+    const replacements = [
+      { ...current, nonce: 'second' },
+      { ...current, nonce: 'third' },
+    ];
+    const results = await Promise.all(
+      replacements.map((material) =>
+        api(server, 'PUT', '/v1/vault/key-material', {
+          token: user.accessToken,
+          body: { vaultId: 'kv', material, ifMatch: etag },
+        }),
+      ),
+    );
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+    const losing = results.find((result) => result.status === 409);
+    assert.equal(losing?.body.error.code, 'key_material_changed');
+    const updated = await api(server, 'GET', '/v1/vault/key-material?vaultId=kv', {
+      token: user.accessToken,
+    });
+    assert.deepEqual(
+      updated.body.material,
+      replacements[results.findIndex((result) => result.status === 200)],
+    );
+    assert.notEqual(updated.body.etag, etag);
+
+    const incompatible = await api(server, 'PUT', '/v1/vault/key-material', {
+      token: user.accessToken,
+      body: { vaultId: 'kv', material: current, ifMatch: updated.body.etag, ifAbsent: true },
+    });
+    assert.equal(incompatible.status, 400);
+  });
+
   test('an unwrapped secret is refused', async () => {
     const response = await api(server, 'PUT', '/v1/vault/key-material', {
       token: user.accessToken,

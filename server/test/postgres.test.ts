@@ -203,6 +203,40 @@ describe('PostgreSQL', { skip }, () => {
       });
     }
 
+    test('concurrent key envelope updates compare the same revision atomically', async () => {
+      const vaultId = 'pg-key-envelope';
+      assert.equal((await push(vaultId, [syncItem('seed', vaultId)])).status, 200);
+      const token = owner.accessToken;
+      const material = {
+        version: 1,
+        purpose: 'ravelon-account-key-v1',
+        nonce: 'initial',
+        ciphertext: 'sealed',
+      };
+      const initial = await api(server, 'PUT', '/v1/vault/key-material', {
+        token,
+        body: { vaultId, material },
+      });
+      assert.equal(initial.status, 200);
+      const path = `/v1/vault/key-material?vaultId=${vaultId}`;
+      const original = await api(server, 'GET', path, { token });
+      const variants = ['a', 'b', 'c'];
+      const responses = await Promise.all(
+        variants.map((nonce) =>
+          api(server, 'PUT', '/v1/vault/key-material', {
+            token,
+            body: { vaultId, material: { ...material, nonce }, ifMatch: original.body.etag },
+          }),
+        ),
+      );
+      assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409, 409]);
+      const updated = await api(server, 'GET', path, { token });
+      assert.equal(
+        updated.body.material.nonce,
+        variants[responses.findIndex((response) => response.status === 200)],
+      );
+    });
+
     test('concurrent pushes to one vault all land, with distinct cursors', async () => {
       const vaultId = 'pg-concurrent-vault';
       assert.equal((await push(vaultId, [syncItem('seed', vaultId)])).status, 200);
