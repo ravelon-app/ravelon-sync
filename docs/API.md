@@ -251,17 +251,23 @@ in and still a member of the vault. Close codes:
 
 ### Vault key material
 
-`PUT /v1/vault/key-material` with `{ vaultId, material, ifAbsent? }`, and
-`GET` with `?vaultId=`. With `ifAbsent: true` the envelope is created only when
-none exists and `409 key_material_exists` is answered otherwise, which is how
-two first devices of one account settle on one secret. Stored and returned
-verbatim for the authenticated account, so
-different team members cannot overwrite each other's envelopes. Clients keep
-two kinds here: for the personal vault, the account secret sealed under a key
-derived from the account password (`{ version: 1, purpose:
-"ravelon-account-key-v1", salt, nonce, ciphertext }`), and for a Team Vault the
-sharing key sealed under the account secret. Material whose field names suggest
-an unwrapped secret is refused with `raw_vault_key_material`.
+`PUT /v1/vault/key-material` accepts `{ vaultId, material, ifAbsent?, ifMatch? }`.
+`GET /v1/vault/key-material?vaultId=…` returns the wrapped material and an opaque
+`etag` for that version. With `ifAbsent: true`, a device creates the envelope
+only when none exists. The server returns `409 key_material_exists` otherwise.
+
+When changing a password, send the `etag` from the last read as `ifMatch`.
+This replaces only the version that the device opened. If another device
+already changed it or the envelope is missing, the server returns
+`409 key_material_changed`. Use one precondition per request. A PUT without
+a precondition remains available for older clients.
+
+The server stores envelopes per account and vault. For a personal vault,
+the envelope holds the account secret sealed under the encryption password
+(`{ version: 1, purpose: "ravelon-account-key-v1", salt, nonce, ciphertext }`).
+For a team vault, it holds the sharing key sealed under the account secret.
+The server refuses fields that indicate an unwrapped secret with
+`raw_vault_key_material`.
 
 ## Vaults and teams
 
