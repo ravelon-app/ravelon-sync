@@ -5,6 +5,7 @@ import { nowIso } from '../config.js';
 import { lockSection } from '../db/database.js';
 import { requireAuth } from '../auth/sessions.js';
 import { audit } from '../lib/audit.js';
+import { sha256 } from '../lib/crypto.js';
 import { ApiError } from '../lib/errors.js';
 import type { ExistingSyncItemRow, SyncItemRow } from '../lib/rows.js';
 import { readSetting } from '../lib/settings.js';
@@ -387,6 +388,10 @@ export function registerSyncRoutes(app: FastifyInstance, context: RouteContext):
         // under different keys. With it, the second PUT is refused with 409 and
         // that device adopts the envelope that won.
         ifAbsent: z.boolean().optional(),
+        ifMatch: z.string().min(1).max(128).optional(),
+      })
+      .refine((value) => !(value.ifAbsent && value.ifMatch), {
+        message: 'ifAbsent and ifMatch cannot be combined',
       })
       .parse(request.body);
 
@@ -407,6 +412,31 @@ export function registerSyncRoutes(app: FastifyInstance, context: RouteContext):
         .run(vault.id, auth.user.id, serialized, nowIso());
       if (inserted.changes === 0) {
         throw new ApiError(409, 'key_material_exists', 'Key material for this vault already exists');
+      }
+    } else if (body.ifMatch) {
+      const current = await db
+        .prepare('SELECT material_json FROM vault_user_key_material WHERE vault_id = ? AND user_id = ?')
+        .get<{ material_json: string }>(vault.id, auth.user.id);
+      if (!current || sha256(current.material_json) !== body.ifMatch) {
+        throw new ApiError(
+          409,
+          'key_material_changed',
+          'Key material for this vault changed since it was read',
+        );
+      }
+      // Comparing the saved value in the UPDATE makes the check and write atomic.
+      const replaced = await db
+        .prepare(
+          `UPDATE vault_user_key_material SET material_json = ?, updated_at = ?
+           WHERE vault_id = ? AND user_id = ? AND material_json = ?`,
+        )
+        .run(serialized, nowIso(), vault.id, auth.user.id, current.material_json);
+      if (replaced.changes === 0) {
+        throw new ApiError(
+          409,
+          'key_material_changed',
+          'Key material for this vault changed since it was read',
+        );
       }
     } else {
       await db
@@ -438,6 +468,7 @@ export function registerSyncRoutes(app: FastifyInstance, context: RouteContext):
       vaultId: vault.id,
       material: JSON.parse(row.material_json) as Record<string, unknown>,
       updatedAt: row.updated_at,
+      etag: sha256(row.material_json),
     };
   });
 }
