@@ -1,0 +1,13 @@
+# Copy outside the checkout. Use the actual public origin of this node.
+relay_urls = ["https://relay.example.org/"]
+http_bind_addr = "127.0.0.1:8080"
+enable_metrics = false
+enable_quic_addr_discovery = true
+[access.http]
+url = "https://sync.example.org/v1/agents/remote/admit"
+[tls]
+cert_mode = "Manual"
+https_bind_addr = "0.0.0.0:8443"
+quic_bind_addr = "0.0.0.0:7842"
+manual_cert_path = "/etc/iroh/fullchain.pem"
+manual_key_path = "/etc/iroh/privkey.pem"

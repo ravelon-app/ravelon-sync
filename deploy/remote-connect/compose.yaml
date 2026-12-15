@@ -1,0 +1,16 @@
+name: ravelon-remote-connect
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      IROH_RELAY_HTTP_BEARER_TOKEN: ${IROH_ADMISSION_TOKEN:?Use the same independent secret as the account API}
+      RUST_LOG: warn
+    ports:
+      - "443:8443/tcp"
+      - "7842:7842/udp"
+    volumes:
+      - ${IROH_CONFIG_DIR:?Absolute path outside the repository}:/etc/iroh:ro

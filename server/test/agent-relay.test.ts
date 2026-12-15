@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { loadConfig } from '../src/config.js';
 import { WebSocket } from 'ws';
 import { api, login, register, startTestServer } from './helpers.js';
-async function fixture() {
-  const s = await startTestServer();
+async function fixture(env: Record<string, string> = {}) {
+  const s = await startTestServer(env);
   const a = await register(s, 'relay@example.test');
   await api(s, 'PUT', '/v1/admin/settings/platform', {
     token: a.accessToken,
@@ -303,4 +304,78 @@ test('a new session can reclaim a stale client ID only with a new routing ID and
   });
   const replay = await connect(f, registered.body.id, 'host', f.controller.token);
   assert.equal((await replay.closed).code, 1008);
+});
+
+test('Remote Connect admission binds exactly one pair to a live, owner-approved relay route', async (t) => {
+  const token = randomUUID();
+  const f = await fixture({
+    IROH_ADMISSION_TOKEN: token,
+    IROH_RELAYS: 'https://a.example,https://b.example',
+  });
+  assert.deepEqual((await f.call('GET', '/v1/agents/capabilities', f.owner.token)).body.remoteRelays, [
+    'https://a.example',
+    'https://b.example',
+  ]);
+  t.after(() => f.close());
+  const id = await host(f);
+  const a = await connect(f, id, 'host', f.owner.token);
+  await waitFor(() => a.socket.readyState === 1);
+  const b = await connect(f, id, 'controller', f.controller.token);
+  await waitFor(() => b.messages.length > 0);
+  const pair = { routeId: b.messages[0].routeId, host: 'a'.repeat(64), controller: 'b'.repeat(64) };
+  const path = `/v1/agents/hosts/${id}/remote`;
+  const admit = (key: string, auth = token) =>
+    f.app.inject({
+      method: 'POST',
+      url: '/v1/agents/remote/admit',
+      headers: {
+        authorization: `Bearer ${auth}`,
+        'x-iroh-endpoint-id': key,
+      },
+    });
+  assert.equal((await admit(pair.host)).statusCode, 403);
+  for (const wrong of [f.controller, f.outsider])
+    assert.equal((await f.call('POST', path, wrong.token, pair)).status, 403);
+  assert.equal((await f.call('POST', path, f.owner.token, { ...pair, routeId: randomUUID() })).status, 403);
+  assert.equal((await f.call('POST', path, f.owner.token, pair)).status, 204);
+  assert.equal(
+    (await f.call('POST', path, f.owner.token, { ...pair, controller: 'c'.repeat(64) })).status,
+    403,
+  );
+  const second = await connect(f, id, 'controller', f.controller.token);
+  await waitFor(() => second.messages.length > 0);
+  const duplicate = { ...pair, routeId: second.messages[0].routeId };
+  assert.equal((await f.call('POST', path, f.owner.token, duplicate)).status, 403);
+  second.socket.close();
+  assert.equal((await admit(pair.host, randomUUID())).statusCode, 403);
+  assert.equal((await admit(pair.host)).body, 'true');
+  assert.equal((await admit(pair.controller)).body, 'true');
+  await f.revoke(f.controller.deviceId);
+  assert.equal((await admit(pair.host)).statusCode, 403);
+  assert.equal((await admit(pair.controller)).statusCode, 403);
+  a.socket.close();
+  b.socket.close();
+});
+
+test('Remote Connect requires distinct HTTPS origins and an independent admission secret', () => {
+  const token = randomUUID();
+  const valid = { NODE_ENV: 'test', IROH_RELAYS: 'https://a.example', IROH_ADMISSION_TOKEN: token };
+  assert.equal(loadConfig({ NODE_ENV: 'test' }).remoteConnect, undefined);
+  for (const pool of [
+    '',
+    'http://a.example',
+    'https://a.example:0',
+    'https://a.example/path',
+    'https://a.example/?token',
+    'https://a.example/#',
+    'https://user@a.example',
+    'https://a.example,https://A.example:443/',
+    Array.from({ length: 17 }, (_, i) => `https://n${i}.example`).join(','),
+  ]) {
+    assert.throws(() => loadConfig({ ...valid, IROH_RELAYS: pool }), /IROH_RELAYS/);
+  }
+  for (const key of ['', 'short', 'x'.repeat(48)]) {
+    assert.throws(() => loadConfig({ ...valid, IROH_ADMISSION_TOKEN: key }), /IROH_ADMISSION_TOKEN/);
+  }
+  assert.throws(() => loadConfig({ ...valid, MFA_ENCRYPTION_KEY: token }), /IROH_ADMISSION_TOKEN/);
 });
