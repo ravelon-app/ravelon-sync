@@ -29,12 +29,14 @@ interface Peer {
   pendingBytes: number;
   pendingFrames: number;
   tail: Promise<void>;
+  endpoints?: readonly [string, string];
 }
 
 /** Live routing only. No message storage, retries, decryption or payload logging. */
 export class AgentRelayHub {
   readonly #hosts = new Map<string, Peer>();
   readonly #controllers = new Map<string, Peer>();
+  readonly #endpoints = new Map<string, Peer>();
   readonly #peers = new Set<Peer>();
   readonly #timer: NodeJS.Timeout;
   #checking = false;
@@ -98,6 +100,43 @@ export class AgentRelayHub {
       this.#send(peer, { type: 'connected', routeId: peer.routeId, deviceId: identity.deviceId });
       this.#send(host, { type: 'controllerJoined', routeId: peer.routeId, deviceId: identity.deviceId });
     }
+  }
+
+  // One ephemeral pair per authenticated route. Removing either socket
+  // removes the controller, so a reconnect cannot inherit an old pair.
+  reserveEndpoints(
+    hostId: string,
+    routeId: string,
+    owner: RelayIdentity,
+    endpoints: readonly [string, string],
+  ): boolean {
+    const host = this.#hosts.get(hostId);
+    const peer = this.#controllers.get(routeId);
+    if (
+      !host ||
+      !peer ||
+      !this.#active(host) ||
+      !this.#active(peer) ||
+      peer.hostId !== hostId ||
+      host.identity.userId !== owner.userId ||
+      host.identity.deviceId !== owner.deviceId ||
+      peer.identity.userId !== owner.userId
+    )
+      return false;
+    if (peer.endpoints) return peer.endpoints[0] === endpoints[0] && peer.endpoints[1] === endpoints[1];
+    if (endpoints.some((id) => this.#endpoints.has(id))) return false;
+    peer.endpoints = endpoints;
+    for (const id of endpoints) this.#endpoints.set(id, peer);
+    return true;
+  }
+
+  async admitEndpoint(id: string): Promise<boolean> {
+    const peer = this.#endpoints.get(id);
+    if (!peer) return false;
+    const host = this.#hosts.get(peer.hostId);
+    if (!host) return false;
+    const checks = await Promise.allSettled([this.#authorized(host), this.#authorized(peer)]);
+    return checks.every((check) => check.status === 'fulfilled') && this.#active(host) && this.#active(peer);
   }
 
   disconnectHost(hostId: string): void {
@@ -220,6 +259,7 @@ export class AgentRelayHub {
       for (const controller of this.#routes(peer.hostId)) this.#drop(controller, 1008, 'host_offline');
     } else if (peer.role === 'controller') {
       this.#controllers.delete(peer.routeId);
+      for (const id of peer.endpoints ?? []) this.#endpoints.delete(id);
       const host = this.#hosts.get(peer.hostId);
       if (host) this.#send(host, { type: 'controllerLeft', routeId: peer.routeId });
     }

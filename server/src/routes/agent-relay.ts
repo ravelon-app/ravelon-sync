@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { RelayIdentity } from '../lib/agent-relay.js';
 import { AgentRelayHub } from '../lib/agent-relay.js';
 import type { RouteContext } from './context.js';
@@ -33,6 +33,44 @@ export function registerAgentRelayRoutes(app: FastifyInstance, context: RouteCon
       throw new ApiError(403, 'agent_relay_unavailable', 'Agent relay is not available for this account');
     return { auth, capability };
   };
+
+  const admission = config.remoteConnect?.token;
+  if (admission) {
+    const key = z.string().regex(/^[0-9a-f]{64}$/);
+    const expected = Buffer.from(`Bearer ${admission}`);
+    app.post('/v1/agents/hosts/:id/remote', { bodyLimit: 512 }, async (request, reply) => {
+      const { auth } = await requireRelay(request);
+      const { id } = z.object({ id: uuid }).strict().parse(request.params);
+      const { routeId, host, controller } = z
+        .object({ routeId: uuid, host: key, controller: key })
+        .strict()
+        .parse(request.body);
+      if (
+        host === controller ||
+        !hub.reserveEndpoints(id, routeId, { userId: auth.user.id, deviceId: auth.deviceId }, [
+          host,
+          controller,
+        ])
+      ) {
+        throw new ApiError(403, 'route_unavailable', 'Route unavailable');
+      }
+      return reply.code(204).send();
+    });
+    // Exact iroh-relay access.http contract. Never accept a user token here.
+    app.post('/v1/agents/remote/admit', { bodyLimit: 128 }, async (request, reply) => {
+      const supplied = Buffer.from(request.headers.authorization ?? '');
+      const endpoint = key.safeParse(request.headers['x-iroh-endpoint-id']);
+      if (
+        supplied.length !== expected.length ||
+        !timingSafeEqual(supplied, expected) ||
+        !endpoint.success ||
+        !(await hub.admitEndpoint(endpoint.data))
+      ) {
+        return reply.code(403).send('false');
+      }
+      return reply.type('text/plain').send('true');
+    });
+  }
 
   app.get('/v1/agents/capabilities', async (request) =>
     agentRelayCapability(context, await authenticate(request)),

@@ -48,6 +48,7 @@ export interface Config {
     from: string;
   };
   agentRelay: { hostLimit: number };
+  remoteConnect?: ReturnType<typeof remoteConnectConfig>;
   /** Optional publisher-operated push relay. Self-hosted sync never requires a licence. */
   pushRelay?: { url: string; token: string };
   /**
@@ -124,6 +125,48 @@ function pushRelayConfig(env: NodeJS.ProcessEnv): Config['pushRelay'] {
   return { url: parsed.origin, token };
 }
 
+function remoteConnectConfig(env: NodeJS.ProcessEnv) {
+  const token = env.IROH_ADMISSION_TOKEN?.trim();
+  const raw = env.IROH_RELAYS?.trim();
+  if (!raw && !token) return undefined;
+  if (
+    !raw ||
+    !token ||
+    !/^[a-zA-Z0-9._~-]{32,256}$/.test(token) ||
+    new Set(token).size < 8 ||
+    [
+      env.SYNC_JWT_SECRET,
+      env.MFA_ENCRYPTION_KEY,
+      env.SETTINGS_ENCRYPTION_KEY,
+      env.PUSH_RELAY_SHARED_TOKEN,
+    ].includes(token)
+  ) {
+    throw new Error('Remote Connect requires IROH_RELAYS and an independent IROH_ADMISSION_TOKEN');
+  }
+  const relays = raw.split(',').map((item) => {
+    try {
+      const url = new URL(item.trim());
+      if (
+        url.protocol === 'https:' &&
+        url.port !== '0' &&
+        !/[?#]/.test(item) &&
+        url.pathname === '/' &&
+        !url.search &&
+        !url.hash &&
+        !url.username &&
+        !url.password
+      )
+        return url.origin;
+    } catch {
+      /* Do not reflect configuration values. */
+    }
+    throw new Error('IROH_RELAYS requires HTTPS origins');
+  });
+  if (relays.length > 16 || new Set(relays).size !== relays.length)
+    throw new Error('Set at most 16 distinct IROH_RELAYS');
+  return { token, relays };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const nodeEnv = normalizeNodeEnv(env.NODE_ENV);
   const production = nodeEnv === 'production';
@@ -171,7 +214,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       password: env.SMTP_PASSWORD || undefined,
       from: env.EMAIL_FROM?.trim() || 'Ravelon Sync <no-reply@localhost>',
     },
-    agentRelay: { hostLimit: Math.min(100, Math.max(1, integer(env.AGENT_RELAY_HOST_LIMIT, 3))) },
+    remoteConnect: remoteConnectConfig(env),
+    agentRelay: {
+      hostLimit: Math.min(100, Math.max(1, integer(env.AGENT_RELAY_HOST_LIMIT, 3))),
+    },
     pushRelay: pushRelayConfig(env),
     chat: chatConfig(env),
     limits: {
