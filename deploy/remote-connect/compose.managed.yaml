@@ -1,0 +1,16 @@
+# Optional overlay for the Ravelon Cloud admin console.
+services:
+  reporter:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    network_mode: service:relay
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      IROH_ADMISSION_TOKEN: ${IROH_ADMISSION_TOKEN:?Generate one unique token per node}
+      IROH_ACCOUNT_ORIGIN: ${IROH_ACCOUNT_ORIGIN:?Set the HTTPS origin of the account API}
+    volumes:
+      - ./report.py:/opt/report.py:ro
+    command: ["python", "-IBu", "/opt/report.py"]

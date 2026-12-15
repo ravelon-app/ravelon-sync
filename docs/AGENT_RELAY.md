@@ -84,7 +84,53 @@ new sessions, with no guarantees about equal bandwidth or migration of
 a live stream. The directory, admission callbacks and both sockets need
 the same in-memory hub. Multiple data nodes do not make that hub redundant.
 
-### Running your own nodes
+### Optional managed nodes for Ravelon Cloud
+
+Use this setup only with a Cloud account API that supports node management.
+For a self-hosted Sync account API use the environment setup below. The
+standalone relay and reporter require no changes to Sync.
+
+1. Give each node a separate public DNS name, TLS certificate, TCP 443
+   and UDP 7842. Allow outbound HTTPS to the final account API origin.
+   On each host run from this repository with Python 3 and Docker Compose.
+   Replace the example origins. Choose a new private directory outside the
+   checkout. Run with permission to create it.
+
+   ```sh
+   python3 deploy/remote-connect/setup_managed.py \
+     --directory /etc/ravelon/node1 \
+     --node https://node1.example.org --api https://api.example.org
+   ```
+
+2. In **Admin → Agent relay → Ravelon Remote Connect → Add node**, enter
+   the same node origin, a name, a session limit and the printed SHA-256
+   fingerprint. Keep the generated `node.env` private on this host. Never
+   paste the bearer key into the console. Place the certificate chain and
+   key as `fullchain.pem` and `privkey.pem` under `/etc/ravelon/node1/config`.
+   Make both readable by container UID 65532 and restrict other key access.
+3. Clear any previously exported `IROH_CONFIG_DIR`, `IROH_ACCOUNT_ORIGIN`
+   or `IROH_ADMISSION_TOKEN` to avoid overriding the generated settings.
+
+   ```sh
+   docker compose --env-file /etc/ravelon/node1/node.env \
+     -f deploy/remote-connect/compose.yaml \
+     -f deploy/remote-connect/compose.managed.yaml up -d --build
+   ```
+
+4. Verify the first report appears and test connectivity from two devices.
+   The reporter reads private loopback metrics on TCP 9090 every 15 seconds.
+   Do not publish that port. Only aggregate byte and connection counters
+   leave the node. Reports expire after 50 seconds. Repeat with a fresh
+   directory and key on each host. When migrating from an environment
+   pool, switch to managed nodes in the console after reports arrive.
+5. For maintenance, drain sessions in the console first. Use the same
+   Compose command with `down` in place of `up -d --build` to stop both
+   services. Restart after replacing certificates. To rotate a key,
+   prepare a new directory, install the certificates, update the fingerprint
+   in the console and start with the new env file. Verify the new report
+   before enabling the node again.
+
+### Running your own nodes with a self-hosted Sync API
 
 1. On each node copy `deploy/remote-connect/relay.example.toml` to an
    absolute directory outside the checkout as `relay.toml`. Set the public
