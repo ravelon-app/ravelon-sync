@@ -205,10 +205,11 @@ describe('two-factor authentication', () => {
       token: account.accessToken,
       body: { password: 'correct-horse-battery-staple' },
     });
-    await api(fresh, 'POST', '/v1/account/mfa/totp/confirm', {
+    const confirmed = await api(fresh, 'POST', '/v1/account/mfa/totp/confirm', {
       token: account.accessToken,
       body: { code: currentCode(setup.body.secret) },
     });
+    assert.equal(confirmed.status, 200);
 
     const row = await fresh.db
       .prepare('SELECT totp_secret_encrypted FROM user_mfa WHERE user_id = ?')
@@ -224,7 +225,8 @@ describe('two-factor authentication', () => {
       .all<{ code_hash: string }>(account.userId);
     assert.equal(codes.length, 10);
     for (const stored of codes) {
-      assert.ok(!/^[A-Z2-7]{4}-/.test(stored.code_hash));
+      assert.match(stored.code_hash, /^[A-Za-z0-9_-]{43}$/);
+      assert.ok(!confirmed.body.recoveryCodes.includes(stored.code_hash));
     }
     await fresh.close();
   });
