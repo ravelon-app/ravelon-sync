@@ -52,6 +52,113 @@ running desktop host. It is independent of encrypted vault record sync and its
 persisting, replaying or logging them. A controller still needs the desktop's
 explicit end-to-end grant; account membership grants no execution rights.
 
+## Ravelon Remote Connect
+
+By default the account service offers no iroh nodes. The existing WebSocket
+keeps account authorization, device revocation, signaling and fallback for
+agent traffic. Opted-in devices can try direct connections without a node.
+A direct connection discloses IP addresses to the other device. SSH requires
+a separate host opt-in and runs inside the encrypted iroh connection only.
+
+Set both `IROH_RELAYS` (one to sixteen distinct comma-separated HTTPS
+origins without credentials, paths, query or fragment) and
+`IROH_ADMISSION_TOKEN` (an independent random secret, e.g. generated with
+`openssl rand -hex 32`). Keep secrets outside version control and logs.
+Only the ordered list of origins goes into the optional `remoteRelays`
+field for authorized callers of `GET /v1/agents/capabilities`. Clients
+keep this in their networking layer. The addresses are discoverable by
+the client and network operator. The bearer secret stays on the servers.
+
+The authenticated host sends `POST /v1/agents/hosts/:id/remote` with
+`{routeId, host, controller}`. The two keys are distinct 64-character
+lowercase hex endpoint IDs reserved for this live account route (204).
+A second route cannot reuse either ID. Each node calls
+`POST /v1/agents/remote/admit` with its bearer token and
+`X-Iroh-Endpoint-Id`. Only a live authorized pair receives HTTP 200 and
+the plain text `true`. Removing a socket clears both reservations. The node
+checks admission on connection. The apps also close active tunnels on lease
+loss. Restrict callback access to the node network where possible.
+
+Each new route starts on a randomly chosen node. If it fails to come
+online the host tries the rest by reachability and latency. Each node must
+have its own origin so both peers reach the same instance. This spreads
+new sessions, with no guarantees about equal bandwidth or migration of
+a live stream. The directory, admission callbacks and both sockets need
+the same in-memory hub. Multiple data nodes do not make that hub redundant.
+
+### Optional managed nodes for Ravelon Cloud
+
+Use this setup only with a Cloud account API that supports node management.
+For a self-hosted Sync account API use the environment setup below. The
+standalone relay and reporter require no changes to Sync.
+
+1. Give each node a separate public DNS name, TLS certificate, TCP 443
+   and UDP 7842. Allow outbound HTTPS to the final account API origin.
+   On each host run from this repository with Python 3 and Docker Compose.
+   Replace the example origins. Choose a new private directory outside the
+   checkout. Run with permission to create it.
+
+   ```sh
+   python3 deploy/remote-connect/setup_managed.py \
+     --directory /etc/ravelon/node1 \
+     --node https://node1.example.org --api https://api.example.org
+   ```
+
+2. In **Admin → Agent relay → Ravelon Remote Connect → Add node**, enter
+   the same node origin, a name, a session limit and the printed SHA-256
+   fingerprint. Keep the generated `node.env` private on this host. Never
+   paste the bearer key into the console. Place the certificate chain and
+   key as `fullchain.pem` and `privkey.pem` under `/etc/ravelon/node1/config`.
+   Make both readable by container UID 65532 and restrict other key access.
+3. Clear any previously exported `IROH_CONFIG_DIR`, `IROH_ACCOUNT_ORIGIN`
+   or `IROH_ADMISSION_TOKEN` to avoid overriding the generated settings.
+
+   ```sh
+   docker compose --env-file /etc/ravelon/node1/node.env \
+     -f deploy/remote-connect/compose.yaml \
+     -f deploy/remote-connect/compose.managed.yaml up -d --build
+   ```
+
+4. Verify the first report appears and test connectivity from two devices.
+   The reporter reads private loopback metrics on TCP 9090 every 15 seconds.
+   Do not publish that port. Only aggregate byte and connection counters
+   leave the node. Reports expire after 50 seconds. Repeat with a fresh
+   directory and key on each host. When migrating from an environment
+   pool, switch to managed nodes in the console after reports arrive.
+5. For maintenance, drain sessions in the console first. Use the same
+   Compose command with `down` in place of `up -d --build` to stop both
+   services. Restart after replacing certificates. To rotate a key,
+   prepare a new directory, install the certificates, update the fingerprint
+   in the console and start with the new env file. Verify the new report
+   before enabling the node again.
+
+### Running your own nodes with a self-hosted Sync API
+
+1. On each node copy `deploy/remote-connect/relay.example.toml` to an
+   absolute directory outside the checkout as `relay.toml`. Set the public
+   origin for this node and the HTTPS admission URL of your account API.
+   Use the final URL without redirects. Provide the matching TLS
+   `fullchain.pem` and `privkey.pem` in the directory. Grant the container
+   UID 65532 read access and restrict other access to the key.
+2. Export `IROH_CONFIG_DIR` pointing at that directory and the same
+   `IROH_ADMISSION_TOKEN` as the account API. Publish TCP 443 for TLS
+   and UDP 7842 for address discovery. Use a separate machine or IP
+   from the website if it already listens on 443. Allow outbound HTTPS
+   to the account API. Run from the repository root on each node.
+
+   ```sh
+   docker compose -f deploy/remote-connect/compose.yaml config --quiet
+   docker compose -f deploy/remote-connect/compose.yaml up -d --build
+   ```
+3. Configure and restart Sync with both variables, enable Remote Connect
+   on two authorized devices and verify the connection. Test each node
+   independently and deny an unregistered endpoint. Restrict access to
+   the callback and size bandwidth limits for the expected traffic.
+4. Restart the node after replacing its certificate. To retire a node,
+   remove its origin from the API configuration first, let sessions drain
+   and use `docker compose -f deploy/remote-connect/compose.yaml down`.
+   Clear both API variables to disable the pool entirely.
+
 ## HTTP contract
 
 Every request uses `Authorization: Bearer <access token>`, with a live device
