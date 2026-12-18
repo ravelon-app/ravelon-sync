@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Ravelon Sync contributors. MIT license, see LICENSE.
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { validRecipient } from './envelope.js';
@@ -81,6 +81,16 @@ export function incoming(request: FastifyRequest): Incoming | undefined {
   for (let i = 0; i < pairs.length; i += 2) {
     const name = pairs[i].toLowerCase();
     const value = pairs[i + 1];
+    // Give the receiving host a stable retry identifier. The reserved
+    // field cannot be supplied by a caller and the original key is dropped.
+    if (name === 'idempotency-key') {
+      if (!value.trim() || value.length > 2048 || Object.hasOwn(headers, 'x-ravelon-retry-id')) return;
+      headers['x-ravelon-retry-id'] = createHmac('sha256', secret.data)
+        .update('ravelon-webhook-retry-v1:')
+        .update(value)
+        .digest('hex');
+      continue;
+    }
     if (!field.safeParse(name).success || reserved.test(name) || hidden(name) || value.includes(secret.data))
       continue;
     if (Object.hasOwn(headers, name) || value.length > 2048) return;

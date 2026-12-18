@@ -196,6 +196,10 @@ Each envelope is a [compact JWE](https://www.rfc-editor.org/rfc/rfc7516#section-
 using [ECDH-ES](https://www.rfc-editor.org/rfc/rfc7518#section-4.6) with a fresh
 P-256 sender key, A256GCM and `apv` set to the route digest bytes. The JSON
 plaintext contains `{v:1,hostId,id,digest,receivedAt,headers,query,signature,body}`.
+The service replaces `Idempotency-Key` with a route-specific HMAC-SHA256
+in the reserved `x-ravelon-retry-id` envelope field inside `headers`. It drops
+caller-supplied values of that field. Only the local duplicate check consumes
+it. Neither the original key nor the digest is part of workflow input.
 The body is unpadded base64url. Timestamps are epoch milliseconds. The host
 compares the inner identifiers and timestamp with its local scope and delivery
 record. Encryption protects stored data. It does not authenticate the publisher.

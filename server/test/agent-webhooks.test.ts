@@ -149,6 +149,8 @@ test('only encrypted octets and sanitized metadata are delivered, never credenti
     'content-type': 'application/vnd.github+json; charset=UTF-8',
     'x-github-event': 'issue',
     'x-custom': 'public',
+    'idempotency-key': 'hidden-retry-key',
+    'x-ravelon-retry-id': 'spoofed',
     cookie: 'session=hidden',
     authorization: 'Bearer hidden',
     'x-api-key': 'hidden',
@@ -180,6 +182,8 @@ test('only encrypted octets and sanitized metadata are delivered, never credenti
   assert.deepEqual(delivery.query, { tag: 'large ID' });
   assert.equal(delivery.headers['x-github-event'], 'issue');
   assert.equal(delivery.headers['x-custom'], 'public');
+  assert.match(delivery.headers['x-ravelon-retry-id'], /^[a-f0-9]{64}$/);
+  assert.equal(delivery.headers['idempotency-key'], undefined);
   assert.ok(!JSON.stringify(delivery).includes('hidden') && !JSON.stringify(delivery).includes(f.key));
   assert.equal(delivery.headers['x-hub-signature-256'], undefined);
   assert.throws(() => open(route().pair, f.source.digest, item.envelope));
@@ -321,6 +325,36 @@ test('logging and missing routes never reflect the publisher capability, body or
   assert.ok(output.includes('/v1/agents/hooks'));
   for (const secret of [key, marker])
     assert.ok(!output.includes(secret), 'Webhook data leaked into log output');
+});
+
+test('a publisher retry is stable on one route and cannot be correlated by another route', async (t) => {
+  const f = await setup(t);
+  assert.equal((await f.poll()).statusCode, 200);
+  const nonce = 'never-copy-this-retry-key';
+  for (const key of [nonce, nonce, 'different']) {
+    assert.equal((await f.post(f.url, '{}', { 'Idempotency-Key': key })).statusCode, 202);
+  }
+  const ids = (await f.poll()).json().items.map((item: { envelope: string }) => {
+    const data = open(f.pair, f.source.digest, item.envelope);
+    assert.ok(!JSON.stringify(data).includes(nonce));
+    return data.headers['x-ravelon-retry-id'];
+  });
+  assert.equal(ids.length, 3);
+  assert.equal(new Set(ids).size, 2);
+  const other = route();
+  const sources = [f.source, other.source];
+  assert.equal((await f.poll(sources)).statusCode, 200);
+  assert.equal(
+    (await f.post(`${PUBLIC_PATH}?key=${other.key}`, '{}', { 'idempotency-key': nonce })).statusCode,
+    202,
+  );
+  const row = (await f.poll(sources))
+    .json()
+    .items.find((item: { digest: string }) => item.digest === other.source.digest);
+  assert.ok(row);
+  const retry = open(other.pair, other.source.digest, row.envelope).headers['x-ravelon-retry-id'];
+  assert.match(retry, /^[a-f0-9]{64}$/);
+  assert.ok(!ids.includes(retry));
 });
 
 test('switching vaults on one host never acknowledges or removes another mailbox', async (t) => {
