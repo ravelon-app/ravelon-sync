@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { after, before, describe, test } from 'node:test';
 
-import type { WebSocket } from 'ws';
+import { WebSocket } from 'ws';
 
 import { MAX_SOCKETS_PER_USER } from '../src/lib/sync-events.js';
 import { api, register, startTestServer, syncItem, type TestAccount, type TestServer } from './helpers.js';
@@ -30,26 +31,16 @@ async function pullAll(server: TestServer, token: string, vaultId: string, from 
   return { seen, cursor, pages, cursors };
 }
 
-async function openSocket(server: TestServer, vaultId: string, token: string) {
+async function openSocket(base: string, vaultId: string, token: string) {
   const messages: unknown[] = [];
-  let resolveClosed!: (value: { code: number; reason: string }) => void;
-  const closed = new Promise<{ code: number; reason: string }>((resolve) => {
-    resolveClosed = resolve;
+  const socket = new WebSocket(`${base}/v1/sync/events?vaultId=${encodeURIComponent(vaultId)}`, {
+    headers: { authorization: `Bearer ${token}` },
   });
-  // Listeners go on before the upgrade completes: the server sends its first
-  // message straight away, and one attached afterwards can miss it.
-  const socket = await server.app.injectWS(
-    `/v1/sync/events?vaultId=${encodeURIComponent(vaultId)}`,
-    { headers: { authorization: `Bearer ${token}` } },
-    {
-      onInit: (ws) => {
-        ws.on('message', (data: Buffer) => messages.push(JSON.parse(data.toString())));
-        ws.once('close', (code: number, reason: Buffer) =>
-          resolveClosed({ code, reason: reason.toString() }),
-        );
-      },
-    },
-  );
+  const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+    socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() }));
+  });
+  socket.on('message', (data) => messages.push(JSON.parse(data.toString())));
+  await once(socket, 'open', { signal: AbortSignal.timeout(3000) });
   return { socket, messages, closed };
 }
 
@@ -355,10 +346,12 @@ describe('sync protocol', () => {
 describe('sync event sockets', () => {
   let server: TestServer;
   let owner: TestAccount;
+  let url: string;
 
   before(async () => {
     server = await startTestServer();
     owner = await register(server, 'events-owner@example.com');
+    url = (await server.app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http:/, 'ws:');
   });
 
   after(async () => {
@@ -366,7 +359,7 @@ describe('sync event sockets', () => {
   });
 
   test('a bad token closes with the reason clients treat as "refresh and retry"', async () => {
-    const { closed } = await openSocket(server, 'personal-vault', 'not-a-real-token');
+    const { closed } = await openSocket(url, 'personal-vault', 'not-a-real-token');
     const result = await closed;
     assert.equal(result.code, 1008);
     assert.equal(result.reason, 'unauthorized');
@@ -390,7 +383,7 @@ describe('sync event sockets', () => {
         mfaSupported: true,
       },
     });
-    const { socket, messages, closed } = await openSocket(server, vaultId, login.body.accessToken);
+    const { socket, messages, closed } = await openSocket(url, vaultId, login.body.accessToken);
     await waitFor(() => messages.length > 0);
 
     await server.syncEvents.sweep();
@@ -432,7 +425,7 @@ describe('sync event sockets', () => {
     });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
 
-    const { socket, messages, closed } = await openSocket(server, teamVault, member.accessToken);
+    const { socket, messages, closed } = await openSocket(url, teamVault, member.accessToken);
     await waitFor(() => messages.length > 0);
     await server.syncEvents.sweep();
     assert.equal(socket.readyState, socket.OPEN);
@@ -456,13 +449,13 @@ describe('sync event sockets', () => {
     assert.equal(server.syncEvents.socketsFor(owner.userId), 0, 'closed sockets are not counted');
     const sockets: WebSocket[] = [];
     for (let index = 0; index < MAX_SOCKETS_PER_USER; index += 1) {
-      const opened = await openSocket(server, vaultId, owner.accessToken);
+      const opened = await openSocket(url, vaultId, owner.accessToken);
       await waitFor(() => opened.messages.length > 0).catch((error) => {
         throw new Error(`socket ${index}: ${error}`);
       });
       sockets.push(opened.socket);
     }
-    const extra = await openSocket(server, vaultId, owner.accessToken);
+    const extra = await openSocket(url, vaultId, owner.accessToken);
     const result = await extra.closed;
     assert.equal(result.code, 1013);
     for (const socket of sockets) socket.terminate();

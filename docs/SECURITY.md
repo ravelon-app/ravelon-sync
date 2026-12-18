@@ -23,13 +23,14 @@ where the boundary actually sits.
 ## What the server can see
 
 When an operator explicitly configures the HTTPS push relay and a person opts
-in to agent alerts, delivery adds APNs tokens, event kind, computer UUID and
-timing as metadata. Sealed references stay opaque. Prompts, titles, paths,
+in to agent alerts, delivery adds push tokens, event kind, computer UUID and
+timing as metadata. Android registers a random binding that identifies one
+login to the app. Sealed references stay opaque. Prompts, titles, paths,
 output and plaintext thread IDs never enter this API. A request may filter
 blocked device IDs already belonging to the account; the filter is neither
 stored nor sent to the relay. Alert preferences default off, and live-session
 selection excludes revocation, expiry and disabled accounts. The removal
-outbox holds only an opaque subscription ID and APNs token until cleanup
+outbox holds only an opaque subscription ID and push token until cleanup
 succeeds; failed cleanup cannot make a local registration eligible again.
 
 | It sees | It cannot see |
