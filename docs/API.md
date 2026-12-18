@@ -408,6 +408,11 @@ Slack and Discord requests for the desktop are described in
 
 ## Live agent relay
 
+Clients may request the `webhooks:1` extension. Only the host's current login
+session can manage its encrypted queue through `POST /v1/agents/hosts/:id/webhooks`.
+External services use a separate capability on `POST /v1/agents/hooks`.
+See [agent webhooks](AGENT_RELAY.md#agent-webhooks) for limits and expiry.
+
 `POST /v1/push/devices` registers the authenticated live iOS session only when
 an HTTPS push relay is configured; optional `agentAlerts` defaults false.
 `DELETE /v1/push/devices` removes only that session and returns 204. Capabilities

@@ -454,4 +454,30 @@ CREATE TABLE email_change_requests (
 CREATE INDEX idx_email_change_requests_user ON email_change_requests(user_id);
 `,
   },
+  {
+    name: '009_agent_webhooks',
+    sql: `
+CREATE TABLE agent_webhook_sources (
+  digest TEXT PRIMARY KEY,
+  mailbox TEXT NOT NULL,
+  host_id TEXT NOT NULL REFERENCES agent_relay_hosts(id) ON DELETE CASCADE,
+  recipient TEXT NOT NULL,
+  signature_header TEXT,
+  hold_offline INTEGER NOT NULL,
+  renewed_at TEXT NOT NULL,
+  times TEXT NOT NULL
+);
+CREATE INDEX idx_agent_webhook_sources_host ON agent_webhook_sources(host_id);
+CREATE INDEX idx_agent_webhook_sources_renewed ON agent_webhook_sources(renewed_at);
+CREATE TABLE agent_webhook_deliveries (
+  id TEXT PRIMARY KEY,
+  digest TEXT NOT NULL REFERENCES agent_webhook_sources(digest) ON DELETE CASCADE,
+  received_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  envelope TEXT NOT NULL
+);
+CREATE INDEX idx_agent_webhook_deliveries_source ON agent_webhook_deliveries(digest, received_at);
+CREATE INDEX idx_agent_webhook_deliveries_expires ON agent_webhook_deliveries(expires_at);
+`,
+  },
 ];

@@ -234,5 +234,12 @@ access to an unlocked device.
 
 ## Live agent relay
 
+The optional webhook endpoint accepts data from external publishers. It receives
+their original bytes and URL capability, filters headers and query parameters,
+and stores a JWE for the owning host. The separate signing key and decryption
+key stay on that host. Keep HTTP query strings and payloads out of access logs
+on every proxy. Account access, the live host session and expiry are checked
+again at delivery. See [agent webhooks](AGENT_RELAY.md#agent-webhooks).
+
 The separate authenticated, opaque live relay is described in [AGENT_RELAY.md](AGENT_RELAY.md).
 Ordinary vault sync and change hints retain their existing contract.

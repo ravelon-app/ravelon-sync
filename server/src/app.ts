@@ -96,6 +96,12 @@ export async function buildServer(
         ? false
         : {
             level: config.nodeEnv === 'production' ? 'info' : 'debug',
+            serializers: {
+              req: (request: { method?: string; url?: string }) => ({
+                method: request.method,
+                url: request.url?.split(/[?#]/, 1)[0],
+              }),
+            },
             redact: {
               paths: [
                 'req.headers.authorization',
@@ -304,7 +310,10 @@ async function registerWebInterface(app: FastifyInstance, config: Config): Promi
       !request.url.startsWith('/healthz');
     if (!wantsPage) {
       return reply.code(404).send({
-        error: { code: 'not_found', message: `No route for ${request.method} ${request.url}` },
+        error: {
+          code: 'not_found',
+          message: `No route for ${request.method} ${request.url.split(/[?#]/, 1)[0]}`,
+        },
       });
     }
     // Browser navigation falls through to the single-page app, which resolves

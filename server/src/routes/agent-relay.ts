@@ -10,6 +10,8 @@ import { agentRelayCapability } from '../lib/agent-relay-capability.js';
 import { attentionBody } from '../lib/push-relay.js';
 import { claimAttentionBudget } from '../lib/agent-attention.js';
 
+import { registerAgentWebhooks } from './agent-webhooks/index.js';
+
 const uuid = z.uuid().regex(/^[0-9a-f-]+$/);
 const registration = z.object({ clientId: uuid, label: z.string().trim().min(1).max(120) }).strict();
 const connection = z.object({ hostId: uuid, role: z.enum(['host', 'controller']) }).strict();
@@ -33,6 +35,7 @@ export function registerAgentRelayRoutes(app: FastifyInstance, context: RouteCon
       throw new ApiError(403, 'agent_relay_unavailable', 'Agent relay is not available for this account');
     return { auth, capability };
   };
+  registerAgentWebhooks(app, context, (id) => hub.online(id), requireRelay);
 
   const admission = config.remoteConnect?.token;
   if (admission) {
@@ -72,9 +75,12 @@ export function registerAgentRelayRoutes(app: FastifyInstance, context: RouteCon
     });
   }
 
-  app.get('/v1/agents/capabilities', async (request) =>
-    agentRelayCapability(context, await authenticate(request)),
-  );
+  app.get('/v1/agents/capabilities', async (request) => {
+    const capability = await agentRelayCapability(context, await authenticate(request));
+    return capability.canConnect && request.headers['x-ravelon-webhooks'] === '1'
+      ? { ...capability, webhooks: 1 }
+      : capability;
+  });
   app.post('/v1/agents/hosts/:id/attention', { bodyLimit: 8192 }, async (request, reply) => {
     const { auth } = await requireRelay(request);
     const id = z.object({ id: uuid }).strict().parse(request.params).id;

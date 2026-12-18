@@ -157,9 +157,65 @@ standalone relay and reporter require no changes to Sync.
    and use `docker compose -f deploy/remote-connect/compose.yaml down`.
    Clear both API variables to disable the pool entirely.
 
+## Agent webhooks
+
+A host asks for the extension with `X-Ravelon-Webhooks: 1` on the existing
+capabilities request. Only an eligible account receives `webhooks:1`. Omission
+means unsupported. Older clients see their previous response. The public
+publisher endpoint below is separate from the authenticated relay API.
+
+The host session periodically sends its complete enabled set to
+`POST /v1/agents/hosts/:id/webhooks` as
+`{v:1,mailbox,sources:[{digest,recipient,signatureHeader,hold}],ack:[id]}`.
+Only the exact live login session owning the host can publish, read or acknowledge.
+Each vault generates a separate opaque mailbox UUID. Switching vaults never
+acknowledges or removes the earlier mailbox's entries. There are at most 32
+distinct routes per host across mailboxes and 64 acknowledgments per call.
+Each digest is the lowercase hexadecimal SHA-256 of the ASCII endpoint key.
+The recipient is the host's uncompressed P-256 point encoded as unpadded
+base64url. A signature header is a lowercase name or null. Use a fresh route
+key when changing recipients or the signature header. Removing a route deletes
+its queued events. Switching buffering off drops previously buffered events.
+The response `{v:1,items:[{id,digest,receivedAt,envelope}],more}` returns up to
+16 deliveries and 2 MiB of envelopes. Acknowledgments are idempotent and scoped
+to this host. The host must persist delivery IDs before acknowledging or running.
+
+A publisher posts to `/v1/agents/hooks?key=<key>` over HTTPS. This independent
+capability is 32 random bytes in canonical unpadded base64url. It must never
+be an account credential. Keep query strings, headers and bodies out of
+reverse-proxy, CDN and application logs. Rotate the key after suspected exposure.
+The service accepts JSON, JSON media types ending in `+json`, plain text and
+URL-encoded forms up to 1 MiB. It sees publisher bytes transiently, excludes
+credential and proxy metadata, and encrypts the original body and allowed
+metadata before storage. The publisher signature, when configured, is required
+once as a separate field. Only the host possesses the signing secret and can
+verify the signature on the exact bytes. HTTP 202 confirms queue acceptance.
+It does not confirm signature validity, a matching filter or task execution.
+
+Each envelope is a [compact JWE](https://www.rfc-editor.org/rfc/rfc7516#section-3.1)
+using [ECDH-ES](https://www.rfc-editor.org/rfc/rfc7518#section-4.6) with a fresh
+P-256 sender key, A256GCM and `apv` set to the route digest bytes. The JSON
+plaintext contains `{v:1,hostId,id,digest,receivedAt,headers,query,signature,body}`.
+The service replaces `Idempotency-Key` with a route-specific HMAC-SHA256
+in the reserved `x-ravelon-retry-id` envelope field inside `headers`. It drops
+caller-supplied values of that field. Only the local duplicate check consumes
+it. Neither the original key nor the digest is part of workflow input.
+The body is unpadded base64url. Timestamps are epoch milliseconds. The host
+compares the inner identifiers and timestamp with its local scope and delivery
+record. Encryption protects stored data. It does not authenticate the publisher.
+
+By default the host must have an active relay socket and a renewal within
+60 seconds. Live events expire after 60 seconds. Explicit `hold:true` permits
+offline buffering for at most 24 hours. Every route expires after 24 hours
+without renewal. An expired, disabled or revoked session cannot receive events.
+A host can queue 64 deliveries or 8 MiB, whichever is reached first. Each
+route accepts 60 events per rolling minute. HTTP 429 indicates backpressure,
+503 means offline or unavailable, and 404 covers unknown or revoked routes.
+Removal of a host cascades to its routes and encrypted deliveries.
+
 ## HTTP contract
 
-Every request uses `Authorization: Bearer <access token>`, with a live device
+Every relay control request uses `Authorization: Bearer <access token>`, with a live device
 session. Tokens in query parameters are refused by the strict relay query schema.
 A device ID identifies an account login session, not a physical computer.
 
