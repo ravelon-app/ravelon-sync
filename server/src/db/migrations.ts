@@ -459,6 +459,7 @@ CREATE INDEX idx_email_change_requests_user ON email_change_requests(user_id);
     sql: `
 CREATE TABLE agent_webhook_sources (
   digest TEXT PRIMARY KEY,
+  mailbox TEXT NOT NULL,
   host_id TEXT NOT NULL REFERENCES agent_relay_hosts(id) ON DELETE CASCADE,
   recipient TEXT NOT NULL,
   signature_header TEXT,

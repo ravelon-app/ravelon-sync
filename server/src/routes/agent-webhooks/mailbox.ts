@@ -25,6 +25,7 @@ interface Owner {
   device_id: string;
 }
 interface Source {
+  mailbox: string;
   host_id: string;
   digest: string;
   recipient: string;
@@ -82,9 +83,13 @@ export async function exchangeDeliveries(
     if (owner.user_id !== userId || owner.device_id !== deviceId) throw unavailable();
     const now = Date.now();
     await purgeHost(db, hostId, now);
-    const previous = await db
+    const hosted = await db
       .prepare('SELECT * FROM agent_webhook_sources WHERE host_id = ?')
       .all<Source>(hostId);
+    // A login has one host ID across local vaults. A complete manifest
+    // replaces only its vault's random mailbox, never another vault's queue.
+    const previous = hosted.filter((s) => s.mailbox === input.mailbox);
+    if (hosted.length - previous.length + input.sources.length > 32) throw busy();
     for (const row of previous) {
       const current = input.sources.find((s) => s.digest === row.digest);
       if (!current) {
@@ -109,22 +114,31 @@ export async function exchangeDeliveries(
       if (previous.some((s) => s.digest === item.digest)) continue;
       const result = await db
         .prepare(`INSERT INTO agent_webhook_sources
-        (digest,host_id,recipient,signature_header,hold_offline,renewed_at,times)
-        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(digest) DO NOTHING`)
-        .run(item.digest, hostId, item.recipient, item.signatureHeader, Number(item.hold), iso(now), '[]');
+        (digest,host_id,mailbox,recipient,signature_header,hold_offline,renewed_at,times)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(digest) DO NOTHING`)
+        .run(
+          item.digest,
+          hostId,
+          input.mailbox,
+          item.recipient,
+          item.signatureHeader,
+          Number(item.hold),
+          iso(now),
+          '[]',
+        );
       if (!result.changes) throw unavailable();
     }
     for (const id of input.ack) {
       await db
         .prepare(`DELETE FROM agent_webhook_deliveries WHERE id = ?
-        AND digest IN (SELECT digest FROM agent_webhook_sources WHERE host_id = ?)`)
-        .run(id, hostId);
+        AND digest IN (SELECT digest FROM agent_webhook_sources WHERE host_id = ? AND mailbox = ?)`)
+        .run(id, hostId, input.mailbox);
     }
     const rows = await db
       .prepare(`SELECT d.id,d.digest,d.received_at,d.envelope
       FROM agent_webhook_deliveries d JOIN agent_webhook_sources s ON s.digest=d.digest
-      WHERE s.host_id = ? AND d.expires_at > ? ORDER BY d.received_at,d.id LIMIT 17`)
-      .all<Delivery>(hostId, iso(now));
+      WHERE s.host_id = ? AND s.mailbox = ? AND d.expires_at > ? ORDER BY d.received_at,d.id LIMIT 17`)
+      .all<Delivery>(hostId, input.mailbox, iso(now));
     let bytes = 0;
     const items = [];
     for (const row of rows) {

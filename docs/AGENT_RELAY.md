@@ -166,9 +166,11 @@ publisher endpoint below is separate from the authenticated relay API.
 
 The host session periodically sends its complete enabled set to
 `POST /v1/agents/hosts/:id/webhooks` as
-`{v:1,sources:[{digest,recipient,signatureHeader,hold}],ack:[id]}`.
+`{v:1,mailbox,sources:[{digest,recipient,signatureHeader,hold}],ack:[id]}`.
 Only the exact live login session owning the host can publish, read or acknowledge.
-There are at most 32 distinct routes and 64 delivery acknowledgments per call.
+Each vault generates a separate opaque mailbox UUID. Switching vaults never
+acknowledges or removes the earlier mailbox's entries. There are at most 32
+distinct routes per host across mailboxes and 64 acknowledgments per call.
 Each digest is the lowercase hexadecimal SHA-256 of the ASCII endpoint key.
 The recipient is the host's uncompressed P-256 point encoded as unpadded
 base64url. A signature header is a lowercase name or null. Use a fresh route

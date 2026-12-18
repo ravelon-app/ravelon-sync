@@ -81,12 +81,19 @@ async function setup(t: TestContext) {
   const id = await registerHost();
   const { key, pair, source } = route();
   const url = `${PUBLIC_PATH}?key=${key}`;
-  const poll = (sources: (typeof source)[] = [source], ack: string[] = [], token = owner, host = id) =>
+  const home = randomUUID();
+  const poll = (
+    sources: (typeof source)[] = [source],
+    ack: string[] = [],
+    token = owner,
+    host = id,
+    mailbox: string = home,
+  ) =>
     app.inject({
       method: 'POST',
       url: `/v1/agents/hosts/${host}/webhooks`,
       headers: auth(token),
-      payload: { v: 1, sources, ack },
+      payload: { v: 1, mailbox, sources, ack },
     });
   const post = (path = url, payload = '{}', headers: Record<string, string> = {}) =>
     app.inject({
@@ -314,4 +321,22 @@ test('logging and missing routes never reflect the publisher capability, body or
   assert.ok(output.includes('/v1/agents/hooks'));
   for (const secret of [key, marker])
     assert.ok(!output.includes(secret), 'Webhook data leaked into log output');
+});
+
+test('switching vaults on one host never acknowledges or removes another mailbox', async (t) => {
+  const f = await setup(t);
+  const mailbox = randomUUID();
+  const other = route();
+  const poll = (sources: (typeof other.source)[] = [other.source], ack: string[] = []) =>
+    f.poll(sources, ack, f.owner, f.id, mailbox);
+  assert.equal((await f.poll()).statusCode, 200);
+  assert.equal((await f.post()).statusCode, 202);
+  const first = (await f.poll()).json().items[0];
+  assert.deepEqual((await poll()).json().items, []);
+  assert.equal((await poll([f.source])).statusCode, 404);
+  assert.equal((await f.post(`${PUBLIC_PATH}?key=${other.key}`)).statusCode, 202);
+  assert.equal((await poll([other.source], [first.id])).json().items.length, 1);
+  assert.equal((await poll(Array.from({ length: 32 }, () => route().source))).statusCode, 429);
+  assert.equal((await poll([])).statusCode, 200);
+  assert.equal((await f.poll()).json().items[0].id, first.id);
 });

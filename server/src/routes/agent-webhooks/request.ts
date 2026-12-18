@@ -19,6 +19,7 @@ export const hostParams = z.object({ id: uuid }).strict();
 export const exchange = z
   .object({
     v: z.literal(1),
+    mailbox: uuid,
     sources: z
       .array(
         z
