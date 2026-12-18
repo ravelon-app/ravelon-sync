@@ -3,7 +3,7 @@ import { emailVerificationRequired, type RouteContext } from '../routes/context.
 import { readSetting } from './settings.js';
 
 /** Independent of billing: self-hosted relay remains free. */
-export async function agentRelayCapability(context: RouteContext, auth: AuthContext) {
+export async function agentRelayCapability(context: RouteContext, auth: Pick<AuthContext, 'user'>) {
   const platform = await readSetting(context.db, 'platform');
   const canConnect = !emailVerificationRequired(platform) || Boolean(auth.user.email_verified);
   return {
