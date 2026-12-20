@@ -22,7 +22,10 @@ env:
 jobs:
   build:
     name: Build and publish
-    runs-on: ubuntu-latest
+    # External PRs need an isolated runner group with disposable workers.
+    runs-on:
+      group: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'public-forks' || 'Default' }}
+      labels: [self-hosted, Linux, X64]
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -119,14 +122,16 @@ jobs:
             image="$(echo '${{ steps.meta.outputs.tags }}' | head -1)"
           fi
 
-          docker run -d --name ravelon-sync-ci -p 4198:4100 \
+          container="ravelon-sync-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker run -d --name "$container" -p 127.0.0.1:4198:4100 \
             -e SYNC_JWT_SECRET="$(openssl rand -base64 48)" \
             -e MFA_ENCRYPTION_KEY="$(openssl rand -base64 48)" \
             -e SETTINGS_ENCRYPTION_KEY="$(openssl rand -base64 48)" \
             -e PUBLIC_URL=http://127.0.0.1:4198 \
             "$image"
+          trap 'docker rm -f "$container"' EXIT
 
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             sleep 1
             curl -fsS http://127.0.0.1:4198/healthz >/dev/null 2>&1 && break
           done
@@ -134,22 +139,21 @@ jobs:
           # The runtime stage copies a dependency tree npm workspaces hoists to
           # the root. A missing module only shows up when the image actually
           # serves a request, so the check has to go through the API.
-          curl -fsS http://127.0.0.1:4198/v1/health | grep -q '"service":"ravelon-sync"'
+          curl -fsS http://127.0.0.1:4198/v1/health | grep '"service":"ravelon-sync"' >/dev/null
           curl -fsS http://127.0.0.1:4198/v1/health \
-            | grep -qF '"version":"${{ steps.version.outputs.version }}"'
-          curl -fsS http://127.0.0.1:4198/v1/public-config | grep -q '"needsSetup":true'
-          curl -fsS http://127.0.0.1:4198/ | grep -q '<div id="root">'
+            | grep -F '"version":"${{ steps.version.outputs.version }}"' >/dev/null
+          curl -fsS http://127.0.0.1:4198/v1/public-config | grep '"needsSetup":true' >/dev/null
+          curl -fsS http://127.0.0.1:4198/ | grep '<div id="root">' >/dev/null
 
           # The container must not be running as root.
-          test "$(docker exec ravelon-sync-ci id -u)" != "0"
+          test "$(docker exec "$container" id -u)" != "0"
 
           # Docker's own health check must reach /healthz, not just exist.
-          for attempt in $(seq 1 60); do
-            status="$(docker inspect --format '{{.State.Health.Status}}' ravelon-sync-ci)"
+          for _ in $(seq 1 60); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
             [ "$status" = "starting" ] || break
             sleep 1
           done
           test "$status" = "healthy"
 
-          docker logs ravelon-sync-ci
-          docker rm -f ravelon-sync-ci
+          docker logs "$container"

@@ -96,3 +96,11 @@ than a raw key. Partial translations are welcome.
 ## Licence
 
 Contributions are accepted under the MIT licence in [LICENSE](LICENSE).
+
+## CI runners
+
+CI uses self-hosted Linux X64 runners. Fork pull requests target the
+`public-forks` group and need disposable workers isolated from internal
+networks and release credentials. Sync jobs need Docker with Compose and ShellCheck.
+Maintainers must enforce isolation and review fork workflows in GitHub
+settings. A pull request can change the workflow itself.

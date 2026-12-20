@@ -16,7 +16,10 @@ permissions:
 jobs:
   test:
     name: Node ${{ matrix.node }}
-    runs-on: ubuntu-latest
+    # External PRs need an isolated runner group with disposable workers.
+    runs-on:
+      group: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'public-forks' || 'Default' }}
+      labels: [self-hosted, Linux, X64]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -48,10 +51,8 @@ jobs:
         env:
           PUBLIC_URL: https://sync.example.test
           DATABASE: postgres
-          ENV_OUTPUT: /tmp/ravelon-sync-ci.env
+          ENV_OUTPUT: ${{ runner.temp }}/ravelon-sync-ci.env
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes shellcheck
           shellcheck scripts/generate-env.sh
           bash scripts/generate-env.sh --yes
           node scripts/check-compose.mjs "$ENV_OUTPUT"
@@ -84,7 +85,7 @@ jobs:
           server=$!
           trap 'kill $server 2>/dev/null || true' EXIT
 
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             sleep 1
             curl -fsS "http://127.0.0.1:4199/healthz" >/dev/null 2>&1 && break
           done
@@ -92,12 +93,12 @@ jobs:
           # A Ravelon client calls /v1/health before it will add a server at
           # all, and refuses one that claims to be an official build without a
           # licence. Breaking this makes the release unusable, silently.
-          curl -fsS http://127.0.0.1:4199/v1/health | grep -q '"officialBuild":false'
-          curl -fsS http://127.0.0.1:4199/v1/public-config | grep -q '"needsSetup":true'
+          curl -fsS http://127.0.0.1:4199/v1/health | grep '"officialBuild":false' >/dev/null
+          curl -fsS http://127.0.0.1:4199/v1/public-config | grep '"needsSetup":true' >/dev/null
 
           # The interface has to come off the same process and the same port.
-          curl -fsS http://127.0.0.1:4199/ | grep -q '<div id="root">'
-          curl -fsS http://127.0.0.1:4199/vaults | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:4199/ | grep '<div id="root">' >/dev/null
+          curl -fsS http://127.0.0.1:4199/vaults | grep '<div id="root">' >/dev/null
 
           # An unknown API path is an error, not the single-page app. No -f
           # here: a 404 is the expected answer, and -f would make curl itself
@@ -110,7 +111,10 @@ jobs:
     # rewriting, BIGINT parsing, rollback and the advisory locks behind the
     # quota and bootstrap checks are only exercised here.
     name: PostgreSQL ${{ matrix.postgres }}
-    runs-on: ubuntu-latest
+    # External PRs need an isolated runner group with disposable workers.
+    runs-on:
+      group: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'public-forks' || 'Default' }}
+      labels: [self-hosted, Linux, X64]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -125,7 +129,7 @@ jobs:
           POSTGRES_PASSWORD: ravelon-ci
           POSTGRES_DB: ravelon_test
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U ravelon -d ravelon_test"
           --health-interval 5s
@@ -147,7 +151,7 @@ jobs:
 
       - name: Server tests against PostgreSQL
         env:
-          TEST_DATABASE_URL: postgresql://ravelon:ravelon-ci@127.0.0.1:5432/ravelon_test
+          TEST_DATABASE_URL: postgresql://ravelon:ravelon-ci@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ravelon_test
           # Turns a missing TEST_DATABASE_URL into a failure instead of a skip.
           REQUIRE_TEST_DATABASE: "1"
         run: npm run test --workspace server
